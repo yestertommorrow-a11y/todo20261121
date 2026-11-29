@@ -1,0 +1,546 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BaZi 八字 Analyzer</title>
+<style>
+:root{
+  --bg:#f6f3ee;--panel:#fffdf9;--ink:#24201b;--muted:#6f675d;--line:#e2dacd;--accent:#a3312a;--accent-ink:#fff;
+  --soft:#f1e9dc;--ok:#2f7d4a;--bad:#b3261e;--warn-bg:#fff4d6;--warn-ink:#6b4e00;
+  --wood:#3f8f4f;--fire:#d0482f;--earth:#b8892d;--metal:#8a8f99;--water:#2f6db3;
+  font-family:"Segoe UI",system-ui,-apple-system,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#171513;--panel:#221f1b;--ink:#eee8de;--muted:#a79e91;--line:#3a352e;--accent:#e0675d;--accent-ink:#1a1310;
+  --soft:#2c2823;--ok:#6cc58a;--bad:#ff8a80;--warn-bg:#3a3010;--warn-ink:#f3d98a;}}
+:root[data-theme="dark"]{
+  --bg:#171513;--panel:#221f1b;--ink:#eee8de;--muted:#a79e91;--line:#3a352e;--accent:#e0675d;--accent-ink:#1a1310;
+  --soft:#2c2823;--ok:#6cc58a;--bad:#ff8a80;--warn-bg:#3a3010;--warn-ink:#f3d98a;}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-size:15px;line-height:1.5}
+header{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px;padding:16px 20px 8px}
+header h1{margin:0;font-size:22px}
+header .sub{color:var(--muted);font-size:13px}
+#status{margin-left:auto;font-size:13px;color:var(--muted)}
+nav{display:flex;gap:2px;overflow-x:auto;padding:0 16px;border-bottom:1px solid var(--line)}
+nav button{border:0;background:none;color:var(--muted);padding:10px 12px;font:inherit;font-size:14px;cursor:pointer;white-space:nowrap;border-bottom:2px solid transparent}
+nav button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent);font-weight:600}
+main{padding:16px 20px 90px;max-width:1280px;margin:0 auto}
+section.tab{display:none}section.tab.active{display:block}
+fieldset{border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:14px 16px;margin:0 0 14px}
+legend{font-weight:600;padding:0 6px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px 16px}
+label{display:flex;flex-direction:column;gap:3px;font-size:13px;color:var(--muted)}
+label.check{flex-direction:row;align-items:center;gap:8px;color:var(--ink);font-size:14px}
+input,select,textarea{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:7px 9px}
+input:focus,select:focus{outline:2px solid var(--accent);outline-offset:-1px}
+.hint{font-size:12px;color:var(--muted)}
+button.btn{font:inherit;font-size:14px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:8px;padding:8px 14px;cursor:pointer}
+button.btn:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+.bar{position:fixed;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;gap:8px;padding:10px 20px;background:var(--panel);border-top:1px solid var(--line);z-index:5}
+table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;font-size:14px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{background:var(--soft);font-weight:600;font-size:13px}
+tr:last-child td{border-bottom:0}
+.scroll{overflow-x:auto}
+.pillars{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0}
+.pillar{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;text-align:center}
+.pillar .lbl{font-size:12px;color:var(--muted)}
+.pillar .gz{font-size:40px;line-height:1.15;font-weight:700;letter-spacing:2px;font-family:"Kaiti SC","STKaiti","KaiTi","Noto Serif CJK SC",serif}
+.pillar .meta{font-size:12px;color:var(--muted)}
+.pillar.dm{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+.pillar.ph{opacity:.55;border-style:dashed}
+.e-木{color:var(--wood)}.e-火{color:var(--fire)}.e-土{color:var(--earth)}.e-金{color:var(--metal)}.e-水{color:var(--water)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin:10px 0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.card .k{font-size:12px;color:var(--muted)}.card .v{font-size:22px;font-weight:700}
+.note{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 16px;white-space:pre-wrap}
+.warn{background:var(--warn-bg);color:var(--warn-ink);border-radius:8px;padding:8px 12px;margin:6px 0;font-size:14px}
+.empty{color:var(--muted);padding:30px;text-align:center;border:1px dashed var(--line);border-radius:10px}
+.ebar{height:14px;border-radius:4px;min-width:3px}
+tr.sel td{background:var(--soft)}
+tr.click{cursor:pointer}
+.pass{color:var(--ok);font-weight:700}.fail{color:var(--bad);font-weight:700}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.dlg{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;padding:16px;z-index:20}
+.dlg.show{display:flex}
+.dlg .box{background:var(--panel);border-radius:12px;max-width:560px;width:100%;padding:18px 20px;border:1px solid var(--line)}
+.dlg details{margin-top:10px;font-size:13px;color:var(--muted)}
+@media (max-width:640px){
+  header,main{padding-left:16px;padding-right:16px}
+  .pillars{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .pillar .gz{font-size:32px}
+  .bar{padding:8px 16px}
+}
+@media print{nav,.bar,header #status,.noprint{display:none!important}section.tab{display:block!important;break-inside:avoid}main{padding:0}}
+</style>
+</head>
+<body>
+<header>
+  <h1>BaZi 八字 Analyzer</h1>
+  <span class="sub">Four Pillars · 五行 · 十神 · 大运 · 流年</span>
+  <span id="status">Ready.</span>
+</header>
+<nav role="tablist" id="tabs"></nav>
+<main>
+
+<section class="tab" data-tab="input" data-title="1. Birth Data">
+  <fieldset><legend>Person / Client Information</legend>
+    <div class="grid">
+      <label>Record ID <input id="recordId" placeholder="auto if blank"></label>
+      <label>Name * <input id="name" autocomplete="off"></label>
+      <label>Gender * <select id="gender"><option>Male</option><option>Female</option><option>Other</option></select></label>
+      <label>If Other, use Da Yun rule <select id="dayunRule"><option>Male-pattern</option><option>Female-pattern</option></select></label>
+    </div>
+    <label style="margin-top:10px">Notes <input id="notes"></label>
+  </fieldset>
+  <fieldset><legend>Birth Information</legend>
+    <div class="grid">
+      <label>Calendar Input * <select id="calendar"><option>Gregorian / Western</option><option>Chinese Xia Calendar / 夏历</option></select></label>
+      <label>Date * <input id="date" placeholder="YYYY-MM-DD" inputmode="numeric"><span class="hint" id="dateHint">Gregorian date, YYYY-MM-DD</span></label>
+      <label>Birth Time * <input id="time" placeholder="HH:MM" inputmode="numeric"><span class="hint">24-hour, HH:MM</span></label>
+      <label>Seconds <input id="seconds" value="00" inputmode="numeric"></label>
+    </div>
+    <div class="row">
+      <label class="check"><input type="checkbox" id="leapMonth"> Leap month date (闰月) — Xia Calendar only</label>
+      <label class="check"><input type="checkbox" id="unknownTime"> Birth time unknown</label>
+    </div>
+  </fieldset>
+  <fieldset><legend>Birth Location / Time Calculation</legend>
+    <div class="grid">
+      <label>Place of Birth <input id="place"></label>
+      <label>Country <input id="country"></label>
+      <label>Time Zone <input id="timezone" placeholder="UTC+08:00"></label>
+      <label>Latitude <input id="latitude"></label>
+      <label>Longitude <input id="longitude"><span class="hint">East +, West −</span></label>
+    </div>
+    <label class="check" style="margin-top:10px"><input type="checkbox" id="trueSolar"> Use True Solar Time (真太阳时) for displayed calculation</label>
+  </fieldset>
+  <div class="row noprint">
+    <button class="btn" id="btnSample">Fill sample data (simulate entry)</button>
+    <span class="hint">Fills the form with a random test person so you can try every feature.</span>
+  </div>
+  <div class="note">• Gregorian and Xia Calendar input are supported, including leap-month (闰月) dates.
+• The BaZi Month Pillar is based on solar terms (节气), not simply the lunar month number.
+• True Solar Time uses the time-zone meridian (UTC+08:00 → 120°E) and is shown as a separate assumption.
+• The traditional Da Yun direction rule is defined for male/female; for "Other", pick which pattern to apply.
+• Everything runs in your browser. Nothing is uploaded; files are saved where you choose.</div>
+</section>
+
+<section class="tab" data-tab="chart" data-title="2. BaZi Chart"><div id="chartOut" class="empty">Calculate a birth chart first.</div></section>
+<section class="tab" data-tab="elements" data-title="3. 五行"><div id="elementsOut" class="empty">Calculate a birth chart first.</div></section>
+<section class="tab" data-tab="gods" data-title="4. 十神"><div id="godsOut" class="empty">Calculate a birth chart first.</div></section>
+<section class="tab" data-tab="dayun" data-title="5. 大运"><div id="dayunOut" class="empty">Calculate a birth chart first.</div></section>
+<section class="tab" data-tab="annual" data-title="6. 流年">
+  <div class="row noprint"><label>Display year <select id="yearSel"></select></label><button class="btn" id="btnAnnual" style="align-self:flex-end">Calculate Selected Year</button></div>
+  <div id="annualOut" class="empty">Calculate a birth chart first.</div>
+</section>
+<section class="tab" data-tab="thisyear" data-title="7. This Year"><div id="thisYearOut" class="empty">Calculate a birth chart first.</div></section>
+<section class="tab" data-tab="relations" data-title="8. Relationships"><div id="relOut" class="empty">Calculate a birth chart first.</div><h3>What each relationship type means</h3><div id="relLegend"></div></section>
+
+<section class="tab" data-tab="db" data-title="9. CSV Database">
+  <fieldset><legend>CSV Database file</legend>
+    <div id="dbFile" style="margin-bottom:8px">No file chosen — records are kept in this browser until you save.</div>
+    <div class="row">
+      <button class="btn" id="btnDbNew">Choose save location…</button>
+      <button class="btn" id="btnDbOpen">Open CSV…</button>
+      <button class="btn" id="btnDbSave">Save CSV now</button>
+      <input type="file" id="fileIn" accept=".csv,text/csv" hidden>
+    </div>
+    <div class="hint" id="fsHint"></div>
+  </fieldset>
+  <div class="row">
+    <input id="dbSearch" placeholder="Search name, ID, place, pillar…" style="flex:1;min-width:200px">
+    <button class="btn" id="btnLoadSel">Load Selected</button>
+    <button class="btn" id="btnUpdSel">Update Selected</button>
+    <button class="btn" id="btnDelSel">Delete Selected</button>
+  </div>
+  <div class="scroll"><table id="dbTable"><thead><tr><th>ID</th><th>Name</th><th>Gender</th><th>DOB</th><th>Time</th><th>Birth Place</th><th>Day Master</th><th>Year Pillar</th><th>Saved</th></tr></thead><tbody></tbody></table></div>
+</section>
+
+<section class="tab" data-tab="settings" data-title="10. Settings & Self-test">
+  <fieldset><legend>Calculation Conventions</legend>
+    <table><tbody>
+      <tr><td>Month Pillar</td><td>Solar Terms / 节气</td></tr>
+      <tr><td>Input options</td><td>Gregorian / Western OR Chinese Xia Calendar / 夏历 (with 闰月)</td></tr>
+      <tr><td>Late 子 hour (23:00–23:59)</td><td>Day Pillar stays on the calendar day (lunar-javascript sect 2)</td></tr>
+      <tr><td>True Solar Time</td><td>Optional; (longitude − time-zone meridian) × 4 minutes, display only</td></tr>
+      <tr><td>Element weights</td><td>Stem 1.00 · Branch 1.00 · each Hidden Stem 0.35, normalised to 100%</td></tr>
+      <tr><td>Calendar engine</td><td>lunar-javascript 1.7.8 (MIT, 6tail) — bundled, works offline</td></tr>
+      <tr><td>Theme</td><td><select id="theme"><option value="">Follow system</option><option value="light">Light</option><option value="dark">Dark</option></select></td></tr>
+    </tbody></table>
+  </fieldset>
+  <fieldset><legend>Self-test — simulated data entry</legend>
+    <p class="hint">Runs the same 30 simulated birth entries used by the developer test suite (known pillars, 立春 boundaries, leap months, invalid input, CSV round-trip, Da Yun, True Solar Time) and checks the results.</p>
+    <button class="btn primary" id="btnSelfTest">Run self-test</button>
+    <div id="testOut" style="margin-top:10px"></div>
+  </fieldset>
+  <div class="note">BaZi is a traditional Chinese metaphysical system. This application calculates calendar/astrological data according to its configured conventions; interpretations are cultural/traditional and should not be treated as scientifically validated predictions, medical, or financial advice.</div>
+</section>
+</main>
+
+<div class="bar">
+  <button class="btn primary" id="btnCalc">Calculate BaZi</button>
+  <button class="btn" id="btnSave">Save Record</button>
+  <button class="btn" id="btnExport">Export Report (.txt)</button>
+  <button class="btn" id="btnPrint">Print / PDF</button>
+  <button class="btn" id="btnClear">Clear</button>
+</div>
+
+<div class="dlg" id="dlg" role="dialog" aria-modal="true"><div class="box">
+  <h3 id="dlgTitle" style="margin-top:0"></h3><div id="dlgMsg"></div>
+  <details id="dlgDetails"><summary>Technical details</summary><pre id="dlgTech" style="white-space:pre-wrap"></pre></details>
+  <div class="row" style="justify-content:flex-end;margin-top:14px" id="dlgBtns"></div>
+</div></div>
+
+<script>
+/*__LUNAR__*/
+</script>
+<script>
+/*__CORE__*/
+</script>
+<script>
+/*__TESTS__*/
+</script>
+<script>
+(function () {
+'use strict';
+const C = window.BaZiCore, E = { Solar: window.Solar, Lunar: window.Lunar };
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const FIELDS = ['recordId', 'name', 'gender', 'dayunRule', 'notes', 'calendar', 'date', 'time', 'seconds', 'leapMonth', 'unknownTime', 'place', 'country', 'timezone', 'latitude', 'longitude', 'trueSolar'];
+const DEFAULTS = { recordId: '', name: '', gender: 'Male', dayunRule: 'Male-pattern', notes: '', calendar: 'Gregorian / Western', date: '', time: '12:00', seconds: '00', leapMonth: false, unknownTime: false, place: 'Singapore', country: 'Singapore', timezone: 'UTC+08:00', latitude: '1.3521', longitude: '103.8198', trueSolar: false };
+const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+
+let result = null, records = [], fileHandle = null, fileName = '', dirty = false, selectedId = null;
+
+// ---------- tabs ----------
+const tabs = [...document.querySelectorAll('section.tab')];
+tabs.forEach((s) => {
+  const b = document.createElement('button');
+  b.textContent = s.dataset.title; b.setAttribute('role', 'tab'); b.dataset.tab = s.dataset.tab;
+  b.onclick = () => showTab(s.dataset.tab); $('tabs').appendChild(b);
+});
+function showTab(t) {
+  tabs.forEach((s) => s.classList.toggle('active', s.dataset.tab === t));
+  document.querySelectorAll('nav button').forEach((b) => b.setAttribute('aria-selected', b.dataset.tab === t));
+  store.set('bazi.tab', t);
+}
+showTab(store.get('bazi.tab') || 'input');
+
+const status = (m) => { $('status').textContent = m; };
+
+// ---------- dialog ----------
+function dialog(title, msg, { tech = '', buttons = [['OK', true]] } = {}) {
+  return new Promise((res) => {
+    $('dlgTitle').textContent = title; $('dlgMsg').innerHTML = msg;
+    $('dlgTech').textContent = tech; $('dlgDetails').style.display = tech ? '' : 'none';
+    const bb = $('dlgBtns'); bb.innerHTML = '';
+    buttons.forEach(([label, val, primary]) => {
+      const b = document.createElement('button'); b.className = 'btn' + (primary ? ' primary' : ''); b.textContent = label;
+      b.onclick = () => { $('dlg').classList.remove('show'); res(val); }; bb.appendChild(b);
+    });
+    $('dlg').classList.add('show'); bb.lastChild.focus();
+  });
+}
+const showError = (title, e) => dialog(title, esc(e instanceof C.UserError ? e.message : 'Something went wrong while calculating the chart. Please double-check the Birth Data tab and try again.'), { tech: e && (e.stack || e.message) });
+
+// ---------- form ----------
+function readForm() {
+  const o = {};
+  FIELDS.forEach((f) => { const el = $(f); o[f] = el.type === 'checkbox' ? el.checked : el.value; });
+  return o;
+}
+function writeForm(o) {
+  FIELDS.forEach((f) => { const el = $(f); if (!(f in o)) return; if (el.type === 'checkbox') el.checked = !!o[f]; else el.value = o[f]; });
+  syncCalendar();
+}
+function syncCalendar() {
+  const xia = !$('calendar').value.startsWith('Gregorian');
+  $('leapMonth').disabled = !xia; if (!xia) $('leapMonth').checked = false;
+  $('dateHint').textContent = xia ? 'Chinese calendar year-month-day, e.g. 1990-04-26' : 'Gregorian date, YYYY-MM-DD';
+  $('dayunRule').disabled = $('gender').value !== 'Other';
+  $('time').disabled = $('seconds').disabled = $('unknownTime').checked;
+}
+['calendar', 'gender', 'unknownTime'].forEach((id) => $(id).addEventListener('change', syncCalendar));
+
+function today() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+function clearForm() { writeForm({ ...DEFAULTS, date: today() }); result = null; renderAll(); status('Form cleared.'); }
+
+// ---------- calculate ----------
+function calculate() {
+  try {
+    const inp = readForm();
+    result = C.calculate(inp, E);
+    renderAll(); showTab('chart'); status('Calculation completed.');
+    return true;
+  } catch (e) { result = null; renderAll(); showError('BaZi calculation error', e); status('Calculation failed.'); return false; }
+}
+
+const elSpan = (e, txt) => `<span class="e-${e}">${esc(txt ?? e)}</span>`;
+const empty = (id) => { $(id).className = 'empty'; $(id).innerHTML = 'Calculate a birth chart first.'; };
+const fill = (id, html) => { $(id).className = ''; $(id).innerHTML = html; };
+
+function renderAll() {
+  if (!result) { ['chartOut', 'elementsOut', 'godsOut', 'dayunOut', 'annualOut', 'thisYearOut', 'relOut'].forEach(empty); return; }
+  renderChart(); renderElements(); renderGods(); renderDayun(); renderAnnual(); renderThisYear(); renderRelations();
+}
+
+function renderChart() {
+  const r = result, dmInfo = C.ELEMENT_INFO[r.dayMasterElement];
+  const cards = `<div class="cards">
+    <div class="card"><div class="k">Gregorian Date</div><div class="v" style="font-size:18px">${esc(r.solarDate)}</div></div>
+    <div class="card"><div class="k">Xia / Lunar Calendar</div><div class="v" style="font-size:18px">${esc(r.lunarDate)}</div></div>
+    <div class="card"><div class="k">Displayed Birth Time</div><div class="v" style="font-size:18px">${esc(r.input.unknownTime ? 'Unknown' : r.displayTime)}</div></div>
+    <div class="card"><div class="k">Day Master / 日主</div><div class="v">${elSpan(r.dayMasterElement, r.dayMaster + ' ' + r.dayMasterYY + r.dayMasterElement)}</div></div></div>`;
+  const pil = '<div class="pillars">' + r.pillars.map((p, i) => `<div class="pillar${i === 2 ? ' dm' : ''}${p.placeholder ? ' ph' : ''}">
+      <div class="lbl">${esc(p.label)}${p.placeholder ? ' · placeholder' : ''}</div>
+      <div class="meta">${esc(p.tenGod)}</div>
+      <div class="gz">${elSpan(p.stemElement, p.stem)}<br>${elSpan(p.branchElement, p.branch)}</div>
+      <div class="meta">藏干 ${p.hidden.map((h) => elSpan(C.STEM_ELEMENT[h], h)).join(' ')}</div>
+      <div class="meta">${esc(p.naYin)} · ${esc(p.growth)}</div></div>`).join('') + '</div>';
+  const rows = r.pillars.map((p) => `<tr><td>${esc(p.label)}</td><td>${esc(p.stem)} (${p.stemYY})</td><td>${esc(p.branch)} (${p.branchElement})</td><td>${elSpan(p.stemElement)}</td>
+     <td>${esc(p.hidden.join(' / '))}</td><td>${esc(p.tenGod)}</td><td>${esc(p.naYin)} (${esc(C.NA_YIN_INFO[p.naYin][0])})</td><td>${esc(p.growth)} (${esc(C.GROWTH_STAGE_INFO[p.growth][0])})</td></tr>`).join('');
+  fill('chartOut', cards + r.warnings.map((w) => `<div class="warn">${esc(w)}</div>`).join('') + pil +
+    `<div class="scroll"><table><thead><tr><th>Pillar / 柱</th><th>Stem / 天干</th><th>Branch / 地支</th><th>Stem Element</th><th>Hidden Stems / 藏干</th><th>Ten God / 十神</th><th>Na Yin / 纳音</th><th>Growth / 十二长生</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <h3>In plain language</h3><div class="note">Your Day Master (${esc(r.dayMaster)}) is the pillar built from your own birth day — think of it as the main character of this chart; every other pillar is read in relation to it.
+Its element is ${esc(dmInfo[0])}: ${esc(dmInfo[1])}
+
+${r.pillars.map((p) => `• ${p.naYin} ${C.NA_YIN_INFO[p.naYin][0]} (${p.label.split(' ')[0]}): ${C.NA_YIN_INFO[p.naYin][1]}`).join('\n')}
+
+Calculation notes: ${esc(r.solarNote)} Month Pillar convention: solar terms / 节气.</div>`);
+}
+
+function renderElements() {
+  const r = result;
+  const rows = C.ELEMENTS.map((e) => `<tr><td>${elSpan(e, e + ' ' + C.ELEMENT_INFO[e][0])}</td><td>${r.elements[e].toFixed(1)}%</td>
+    <td style="width:40%"><div class="ebar" style="width:${r.elements[e].toFixed(1)}%;background:var(--${C.ELEMENT_INFO[e][0].toLowerCase()})"></div></td><td>${esc(C.ELEMENT_INFO[e][1])}</td></tr>`).join('');
+  fill('elementsOut', `<div class="scroll"><table><thead><tr><th>五行</th><th>Approx. Weight</th><th>Visual</th><th>What This Element Is Like</th></tr></thead><tbody>${rows}</tbody></table></div>
+  <h3>Calculation notes</h3><div class="note">A high percentage doesn't automatically mean "good" and a low one doesn't mean "bad" — traditional BaZi reading looks at balance and context, not raw totals.
+
+• Each visible Heavenly Stem contributes 1.00 unit to its element.
+• Each visible Earthly Branch contributes 1.00 unit to its main branch element.
+• Each Hidden Stem contributes 0.35 unit.
+• The values are normalised to 100%.${r.input.unknownTime ? '\n• Birth time unknown: the Hour Pillar is excluded.' : ''}
+
+This is a visualisation aid, not a universally agreed traditional method of measuring elemental strength.</div>`);
+}
+
+function renderGods() {
+  const r = result;
+  const rows = r.pillars.map((p) => `<tr><td>${esc(p.label)}</td><td>${esc(p.tenGod)}</td><td>${esc((C.TEN_GOD_INFO[p.tenGodRaw] || ['Self'])[0])}</td><td>${esc(p.branch)}</td><td>${p.hiddenGods.map((h) => `${esc(h.stem)}=${esc(h.god)}`).join(' / ')}</td></tr>`).join('');
+  fill('godsOut', `<div class="scroll"><table><thead><tr><th>Pillar</th><th>Stem Ten God</th><th>In Plain English</th><th>Branch</th><th>Hidden Stem Ten Gods</th></tr></thead><tbody>${rows}</tbody></table></div>
+  <h3>Ten Gods — plain-language legend</h3><div class="note">${Object.entries(C.TEN_GOD_INFO).map(([g, [n, d]]) => `• ${g} — ${n}: ${d}`).join('\n')}</div>`);
+}
+
+function renderDayun() {
+  const r = result, s = r.dayunStart, y = new Date().getFullYear();
+  const rows = r.dayun.map((d) => `<tr class="${d.startYear <= y && y <= d.endYear ? 'sel' : ''}"><td>${d.startAge}–${d.endAge}</td><td>${d.startYear}</td><td>${d.endYear}</td><td style="font-size:18px;font-weight:700">${elSpan(d.element, d.ganZhi)}</td><td>${esc(d.god)} · ${esc((C.TEN_GOD_INFO[d.god] || [''])[0])}</td><td>${elSpan(d.element)}</td></tr>`).join('');
+  fill('dayunOut', `<div class="note">Gender: ${esc(r.input.gender)}${r.input.gender === 'Other' ? ` (using ${esc(r.input.dayunRule)})` : ''} · Direction: ${s.forward ? 'forward 顺行' : 'backward 逆行'}
+Luck starts after ${s.years} years, ${s.months} months, ${s.days} days, ${s.hours} hours. Current period is highlighted: ${esc(r.currentDayun)}</div>
+  <div class="scroll" style="margin-top:10px"><table><thead><tr><th>Age</th><th>Start Year</th><th>End Year</th><th>大运</th><th>Stem Ten God</th><th>Element</th></tr></thead><tbody>${rows}</tbody></table></div>`);
+}
+
+function annualHtml(a) {
+  return `<div class="cards"><div class="card"><div class="k">${a.year} 流年</div><div class="v">${elSpan(a.stemElement, a.gan)}${elSpan(a.branchElement, a.zhi)}</div></div>
+  <div class="card"><div class="k">Stem Ten God</div><div class="v" style="font-size:18px">${esc(a.stemGod)} · ${esc((C.TEN_GOD_INFO[a.stemGod] || [''])[0])}</div></div>
+  <div class="card"><div class="k">Elements</div><div class="v" style="font-size:18px">${elSpan(a.stemElement, '天干 ' + a.stemElement)} · ${elSpan(a.branchElement, '地支 ' + a.branchElement)}</div></div>
+  <div class="card"><div class="k">大运 in ${a.year}</div><div class="v">${esc(a.dayun)}</div></div></div>
+  <h3>Interactions with natal branches</h3><div class="note">${a.interactions.length ? a.interactions.map((x) => '• ' + esc(x)).join('\n') : '• No basic pairwise clash/combination/harm/break detected against the natal branches.'}</div>
+  <h3>Traditional reading framework</h3><div class="note">1. Compare the annual stem with the Day Master.
+2. Compare the annual branch with natal branches.
+3. Consider interactions with the current 大运.
+4. Consider seasonal strength and the complete chart before interpretation.
+This tool presents the calculation structure rather than claiming deterministic predictions.</div>`;
+}
+function renderAnnual() {
+  try { fill('annualOut', annualHtml(C.annual(result, E, $('yearSel').value))); } catch (e) { showError('Annual pillar', e); }
+}
+function renderThisYear() {
+  const r = result;
+  fill('thisYearOut', `<h2 style="margin-top:0">${r.currentYear} ${esc(r.currentYearPillar)}年 Dashboard</h2>
+  <div class="cards"><div class="card"><div class="k">Day Master / 日主</div><div class="v">${elSpan(r.dayMasterElement, r.dayMaster + ' ' + r.dayMasterYY + r.dayMasterElement)}</div></div>
+  <div class="card"><div class="k">Current 大运</div><div class="v">${esc(r.currentDayun)}</div></div></div>` + annualHtml(r.currentYearAnalysis));
+  document.querySelector('nav button[data-tab="thisyear"]').textContent = `7. ${r.currentYear} ${r.currentYearPillar}`;
+}
+function renderRelations() {
+  const r = result;
+  fill('relOut', `<div class="note">${r.relations.length ? r.relations.map((x) => { const n = x.split(':')[0]; const i = C.RELATION_INFO[n]; return `• ${esc(x)} — ${esc(i[0])}: ${esc(i[1])}`; }).join('\n') : 'No listed pair/group relationship detected among the natal branches.'}</div>
+  <p class="hint">Relationship detection is shown as a structural calculation. Traditional interpretation depends on the complete chart and school of practice.</p>`);
+}
+$('relLegend').innerHTML = `<div class="note">${Object.entries(C.RELATION_INFO).map(([n, [e, d]]) => `• ${n} (${e}) — ${d}`).join('\n')}</div>`;
+
+const ys = $('yearSel'), cy = new Date().getFullYear();
+for (let y = 1900; y <= 2100; y++) ys.add(new Option(y, y, false, y === cy));
+$('btnAnnual').onclick = () => (result ? renderAnnual() : dialog('No chart', 'Calculate a birth chart first.'));
+ys.onchange = () => result && renderAnnual();
+
+// ---------- saving files to a user-chosen location ----------
+const hasFS = 'showSaveFilePicker' in window;
+$('fsHint').textContent = hasFS
+  ? 'Your browser lets you pick a folder and file name; later saves write straight to that same file.'
+  : 'This browser saves by downloading. To choose the folder each time, turn on "Ask where to save each file" in your browser\'s download settings (Chrome/Edge support direct saving).';
+
+function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 1000);
+}
+async function saveAs(name, text, type, ext, desc) {
+  if (hasFS) {
+    try {
+      const h = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: desc, accept: { [type]: [ext] } }] });
+      await writeHandle(h, text); return h;
+    } catch (e) { if (e.name === 'AbortError') return null; console.warn(e); }
+  }
+  download(name, text, type); return 'download';
+}
+async function writeHandle(h, text) {
+  if (h.queryPermission && (await h.queryPermission({ mode: 'readwrite' })) !== 'granted') {
+    if ((await h.requestPermission({ mode: 'readwrite' })) !== 'granted') throw new Error('Permission to write the file was refused.');
+  }
+  const w = await h.createWritable(); await w.write(text); await w.close();
+}
+
+// ---------- CSV database ----------
+function persistBackup() { store.set('bazi.records', JSON.stringify(records)); store.set('bazi.fileName', fileName); }
+function setFileLabel() {
+  $('dbFile').innerHTML = fileName
+    ? `File: <b>${esc(fileName)}</b> · ${records.length} record(s)${dirty ? ' · <span class="fail">unsaved changes</span>' : ' · saved'}`
+    : `No file chosen — ${records.length} record(s) kept in this browser until you save.`;
+}
+async function writeDb() {
+  const text = C.toCSV(records);
+  if (fileHandle) {
+    try { await writeHandle(fileHandle, text); dirty = false; setFileLabel(); return true; }
+    catch (e) { await dialog('Save error', esc(e.message)); return false; }
+  }
+  const h = await saveAs(fileName || 'bazi_database.csv', text, 'text/csv', '.csv', 'CSV database');
+  if (!h) return false;
+  if (h !== 'download') { fileHandle = h; fileName = h.name; } else fileName = fileName || 'bazi_database.csv';
+  dirty = false; persistBackup(); setFileLabel(); return true;
+}
+function renderDb() {
+  const q = $('dbSearch').value.trim().toLowerCase();
+  const tb = document.querySelector('#dbTable tbody');
+  const rows = records.filter((r) => !q || Object.values(r).join(' ').toLowerCase().includes(q));
+  tb.innerHTML = rows.length ? rows.map((r) => `<tr class="click${r.Record_ID === selectedId ? ' sel' : ''}" data-id="${esc(r.Record_ID)}">
+    <td>${esc(r.Record_ID)}</td><td>${esc(r.Name)}</td><td>${esc(r.Gender)}</td><td>${esc(r.Input_Date)}</td><td>${esc(r.Birth_Time)}</td><td>${esc(r.Birth_Place)}</td><td>${esc(r.Day_Master)}</td><td>${esc(r.Year_Pillar)}</td><td>${esc(r.Created_Date)}</td></tr>`).join('')
+    : `<tr><td colspan="9" class="hint">${records.length ? 'No record matches the search.' : 'No records yet. Calculate a chart and press Save Record.'}</td></tr>`;
+  tb.querySelectorAll('tr[data-id]').forEach((tr) => {
+    tr.onclick = () => { selectedId = tr.dataset.id; renderDb(); };
+    tr.ondblclick = () => { selectedId = tr.dataset.id; loadSelected(); };
+  });
+  setFileLabel();
+}
+$('dbSearch').oninput = renderDb;
+
+async function saveRecord() {
+  if (!result) { await dialog('Nothing to save', 'Calculate the BaZi chart before saving.'); return; }
+  // Re-calculate from the form so a saved record always matches what's typed.
+  if (!calculate()) return;
+  const rec = C.recordFromResult(result, $('recordId').value, new Date(), records.map((x) => x.Record_ID));
+  const how = C.upsert(records, rec);
+  $('recordId').value = rec.Record_ID; selectedId = rec.Record_ID; dirty = true; persistBackup(); renderDb();
+  const ok = await writeDb();
+  status(`Record ${how}${ok ? ' and written to ' + (fileName || 'file') : ' (kept in browser — not yet written to a file)'}.`);
+  await dialog('CSV Saved', `Record <b>${esc(rec.Record_ID)}</b> ${how} ${ok ? `in <b>${esc(fileName)}</b>.` : 'in the browser list. Use “Save CSV now” to write it to a file.'}`);
+}
+
+async function openCsv() {
+  if (dirty && !(await dialog('Unsaved changes', 'The current list has unsaved changes. Open another file anyway?', { buttons: [['Cancel', false], ['Open anyway', true, true]] }))) return;
+  if ('showOpenFilePicker' in window) {
+    try {
+      const [h] = await window.showOpenFilePicker({ types: [{ description: 'CSV database', accept: { 'text/csv': ['.csv'] } }] });
+      const text = await (await h.getFile()).text();
+      fileHandle = h; fileName = h.name; loadCsvText(text); return;
+    } catch (e) { if (e.name === 'AbortError') return; console.warn(e); }
+  }
+  $('fileIn').click();
+}
+$('fileIn').onchange = async () => {
+  const f = $('fileIn').files[0]; if (!f) return;
+  fileHandle = null; fileName = f.name; loadCsvText(await f.text()); $('fileIn').value = '';
+};
+function loadCsvText(text) {
+  try { records = C.parseCSV(text).filter((r) => r.Record_ID); dirty = false; selectedId = null; persistBackup(); renderDb(); status(`${records.length} record(s) loaded from ${fileName}.`); }
+  catch (e) { dialog('Database error', esc(e.message)); }
+}
+function selected() {
+  const r = records.find((x) => x.Record_ID === selectedId);
+  if (!r) dialog('No selection', 'Select a record first (click a row).');
+  return r;
+}
+function loadSelected() {
+  const r = selected(); if (!r) return;
+  writeForm({ ...DEFAULTS, ...C.inputFromRecord(r) });
+  if (calculate()) status(`Loaded record ${r.Record_ID}.`);
+}
+async function deleteSelected() {
+  const r = selected(); if (!r) return;
+  if (!(await dialog('Confirm deletion', `Delete record <b>${esc(r.Record_ID)}</b> (${esc(r.Name)}) from the CSV database?`, { buttons: [['Cancel', false], ['Delete', true, true]] }))) return;
+  records = records.filter((x) => x.Record_ID !== r.Record_ID); selectedId = null; dirty = true; persistBackup(); renderDb();
+  if (fileHandle) await writeDb();
+  status(`Deleted record ${r.Record_ID}.`);
+}
+$('btnDbNew').onclick = async () => { fileHandle = null; const n = fileName; fileName = ''; if (!(await writeDb())) fileName = n; };
+$('btnDbOpen').onclick = openCsv;
+$('btnDbSave').onclick = writeDb;
+$('btnLoadSel').onclick = loadSelected;
+$('btnUpdSel').onclick = async () => { const r = selected(); if (!r) return; $('recordId').value = r.Record_ID; if (!result) calculate(); if (result) saveRecord(); };
+$('btnDelSel').onclick = deleteSelected;
+window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+// ---------- export ----------
+async function exportReport() {
+  if (!result) { await dialog('No chart', 'Calculate a BaZi chart first.'); return; }
+  const safe = String(result.input.name).trim().replace(/[\\/:*?"<>|]+/g, '_') || 'Chart';
+  const h = await saveAs(`BaZi_${safe}_${result.solarDate}.txt`, C.report(result), 'text/plain', '.txt', 'Text report');
+  if (h) status('Report exported' + (h !== 'download' ? ` to ${h.name}.` : ' (downloaded).'));
+}
+
+// ---------- sample data / self-test ----------
+const SAMPLES = [
+  { name: 'Alex Tan', gender: 'Male', date: '1990-05-20', time: '14:30', place: 'Singapore', country: 'Singapore', timezone: 'UTC+08:00', latitude: '1.3521', longitude: '103.8198' },
+  { name: '王小明', gender: 'Female', date: '1985-10-03', time: '06:15', place: 'Beijing', country: 'China', timezone: 'UTC+08:00', latitude: '39.9042', longitude: '116.4074', trueSolar: true },
+  { name: 'Sam Rivera', gender: 'Other', dayunRule: 'Female-pattern', date: '2001-12-31', time: '23:40', place: 'New York', country: 'USA', timezone: 'UTC-05:00', latitude: '40.7128', longitude: '-74.006', trueSolar: true },
+  { name: 'Leap Month Test', gender: 'Female', calendar: 'Chinese Xia Calendar / 夏历', date: '2023-02-01', leapMonth: true, time: '09:05', place: 'Hong Kong', country: 'China', timezone: 'UTC+08:00', latitude: '22.3193', longitude: '114.1694' },
+  { name: 'Unknown Time Test', gender: 'Male', date: '1975-08-15', unknownTime: true, place: 'Kuala Lumpur', country: 'Malaysia', timezone: 'UTC+08:00', latitude: '3.139', longitude: '101.6869', notes: 'Hour not known, "approx" morning' },
+];
+let sampleIdx = -1;
+$('btnSample').onclick = () => {
+  sampleIdx = (sampleIdx + 1) % SAMPLES.length;
+  writeForm({ ...DEFAULTS, ...SAMPLES[sampleIdx], recordId: '' });
+  status(`Sample ${sampleIdx + 1}/${SAMPLES.length} filled: ${SAMPLES[sampleIdx].name}. Press Calculate.`);
+};
+$('btnSelfTest').onclick = () => {
+  const res = window.BaZiTests.run(C, E), pass = res.filter((r) => r.ok).length;
+  $('testOut').innerHTML = `<p class="${pass === res.length ? 'pass' : 'fail'}">${pass}/${res.length} passed</p><div class="scroll"><table><thead><tr><th></th><th>Simulated entry</th><th>Result</th></tr></thead><tbody>` +
+    res.map((r) => `<tr><td class="${r.ok ? 'pass' : 'fail'}">${r.ok ? 'PASS' : 'FAIL'}</td><td>${esc(r.name)}</td><td class="hint">${esc(r.detail)}</td></tr>`).join('') + '</tbody></table></div>';
+  status(`Self-test: ${pass}/${res.length} passed.`);
+};
+
+// ---------- theme ----------
+$('theme').value = store.get('bazi.theme') || '';
+const applyTheme = () => { const v = $('theme').value; if (v) document.documentElement.dataset.theme = v; else delete document.documentElement.dataset.theme; store.set('bazi.theme', v); };
+$('theme').onchange = applyTheme; applyTheme();
+
+// ---------- wire up ----------
+$('btnCalc').onclick = calculate;
+$('btnSave').onclick = saveRecord;
+$('btnExport').onclick = exportReport;
+$('btnPrint').onclick = () => (result ? window.print() : dialog('No chart', 'Calculate a BaZi chart first.'));
+$('btnClear').onclick = clearForm;
+document.querySelectorAll('main input').forEach((el) => el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && el.type !== 'checkbox') calculate(); }));
+
+try { records = JSON.parse(store.get('bazi.records') || '[]'); fileName = store.get('bazi.fileName') || ''; } catch (e) { records = []; }
+if (records.length && fileName) dirty = false;
+writeForm({ ...DEFAULTS, date: today() }); renderDb(); renderAll();
+status(window.Solar ? 'BaZi calendar engine ready.' : 'Calendar engine failed to load.');
+window.__bazi = { get result() { return result; }, get records() { return records; } }; // for automated tests
+})();
+</script>
+</body>
+</html>
