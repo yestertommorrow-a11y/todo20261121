@@ -1,6 +1,12 @@
 # ytrag GUI v3: desktop and browser versions
 
+[![tests](https://github.com/yestertommorrow-a11y/ytrag/actions/workflows/tests.yml/badge.svg)](https://github.com/yestertommorrow-a11y/ytrag/actions/workflows/tests.yml)
+
 Two front ends for [ytrag](https://pypi.org/project/ytrag/) (YouTube transcripts to RAG-ready volumes).
+Website with setup steps: https://yestertommorrow-a11y.github.io/ytrag/
+
+This repository holds the GUIs only. ytrag itself is a separate project by its own author and is
+installed with pipx.
 Both save the output to a folder **you choose on your own drive** and share the same logic (`ytrag_core.py`).
 
 | File | What it is |
@@ -9,30 +15,36 @@ Both save the output to a folder **you choose on your own drive** and share the 
 | `ytrag_web.py` + `ytrag_web.html` | Browser app. The `.py` is a small helper that runs ytrag on this computer and writes the files; the `.html` is the page. |
 | `ytrag_core.py` | Shared logic: validation, ytrag command, progress, English labels, report. |
 | `fake_ytrag.py` | Offline stand-in for ytrag, used by **Simulation mode** and the tests. |
+| `*.bat` | Windows double-click launchers: install/update ytrag, start the desktop app, start the browser app. |
 | `tests/` | Automated tests that simulate a user typing and clicking. |
 
 Keep all of these files in the same folder.
 
-## Run it (Windows)
+## Run it (Windows, no command line)
+
+1. Install Python from https://www.python.org/downloads/ and tick **Add python.exe to PATH**.
+2. Download the ZIP. Right-click it, choose **Properties**, tick **Unblock**, click OK, then unzip it.
+3. Double-click **`Install-or-update-ytrag.bat`**. Run it again any time to update ytrag.
+4. Double-click **`Start-ytrag-desktop.bat`** (desktop app), or **`Start-ytrag-browser.bat`**
+   (browser app; keep its small window open while you use the page, and close it to stop).
+
+Try either one offline first by ticking **Simulation mode**.
+
+From a terminal instead (also macOS / Linux, with `python3` instead of `py`):
 
 ```bash
-pipx install ytrag
+py -m pipx install ytrag
 ```
-
-Desktop app:
 
 ```bash
 py ytrag_gui_v3.py
 ```
 
-Browser app (opens your browser at `http://127.0.0.1:8765`; keep the window open while you use it):
-
 ```bash
 py ytrag_web.py
 ```
 
-Try either one offline first by adding `--simulate`, or by ticking **Simulation mode**.
-On macOS or Linux, use `python3` instead of `py`.
+Add `--simulate` to either one to start with Simulation mode ticked.
 
 Output goes to `<your folder>\ytrag-<Channel>\`:
 - `rag-volumes\`: the volume `.txt` files
@@ -107,6 +119,9 @@ Not covered:
 
 ## Tests (simulated data entry)
 
+GitHub Actions runs every test below on each push, on Linux and Windows, both with and without
+the real ytrag installed (see `.github/workflows/tests.yml`). To run them yourself:
+
 ```bash
 python -m unittest discover -s tests -v
 ```
@@ -126,3 +141,8 @@ node tests/test_web.mjs
 - The second drives the desktop app: it types into the boxes and presses the buttons.
   On Windows, run it with `py` and leave out `xvfb-run -a`.
 - The third drives the browser app with Playwright.
+
+## License
+
+MIT, see [LICENSE](LICENSE). This covers the GUI code in this repository only; ytrag itself
+has its own license from its author.

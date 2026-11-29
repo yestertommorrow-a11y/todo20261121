@@ -84,7 +84,7 @@ def list_dirs(path_text):
 
 def pick_folder_native(initial):
     try:
-        res = subprocess.run([sys.executable, "-c", PICK_FOLDER_SCRIPT, initial or str(Path.home())],
+        res = subprocess.run([core.console_python(), "-c", PICK_FOLDER_SCRIPT, initial or str(Path.home())],
                              capture_output=True, text=True, timeout=600,
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except Exception as e:
@@ -97,8 +97,8 @@ def pick_folder_native(initial):
 def ytrag_info(simulate):
     base = core.resolve_command(simulate)
     if not base:
-        return {"found": False, "text": "Neither 'ytrag' nor 'pipx' was found on PATH.\n\n"
-                                        "Install it with:  pipx install ytrag\nthen restart ytrag_web.py."}
+        return {"found": False, "text": "ytrag was not found on this computer.\n\n"
+                                        + core.INSTALL_HINT + "\nthen restart ytrag_web.py."}
     out = []
     for args in (["--version"], ["all", "--help"]):
         out.append("$ " + core.quote_cmd(base + args))
@@ -276,8 +276,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(400, {"error": err})
                 base = core.resolve_command(values["simulate"])
                 if not base:
-                    return self._send(400, {"error": "ytrag was not found on this computer. Install it with "
-                                                     "'pipx install ytrag', or tick Simulation mode to test offline."})
+                    return self._send(400, {"error": "ytrag was not found on this computer. " + core.INSTALL_HINT
+                                                     + " - or tick Simulation mode to test offline."})
                 core.save_settings({**body, "url": values["url"], "outdir": values["outdir"]})
                 s = core.RunSession(values, base)
                 try:

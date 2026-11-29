@@ -530,7 +530,7 @@ $("dlgNative").addEventListener("click", async () => {
     fillForm(cfg.settings);
     $("verBadge").textContent = "v" + cfg.version;
     if (!cfg.ytrag_found && !cfg.settings.simulate)
-      notice("ytrag was not found on this computer. Install it with:  pipx install ytrag  (or tick Simulation mode to test).");
+      notice("ytrag was not found on this computer. Double-click Install-or-update-ytrag.bat (Windows) or run  pipx install ytrag  (or tick Simulation mode to test).");
     renderStages(-1, false);
     const st = await api("/api/state?since=0");          // reload during a run: pick it back up
     if (!st.idle) {

@@ -211,16 +211,50 @@ def validate(raw):
 
 
 # ============================================================================ command
+INSTALL_HINT = ("Install it by double-clicking Install-or-update-ytrag.bat (Windows), "
+                "or run:  pipx install ytrag")
+
+
+def console_python():
+    """python.exe rather than pythonw.exe, for child processes whose output we read."""
+    exe = Path(sys.executable)
+    if exe.name.lower() == "pythonw.exe":
+        twin = exe.with_name("python.exe")
+        if twin.is_file():
+            return str(twin)
+    return sys.executable
+
+
+def pipx_bin_dirs():
+    """Where pipx puts programs. Right after an install, Windows programs started from
+    Explorer often don't see the updated PATH until the next sign-in, so look directly."""
+    dirs = []
+    if os.environ.get("PIPX_BIN_DIR"):
+        dirs.append(Path(os.environ["PIPX_BIN_DIR"]))
+    dirs.append(Path.home() / ".local" / "bin")
+    return dirs
+
+
 def resolve_command(simulate=False):
     """Base command that runs ytrag, or None if it can't be found."""
     if simulate:
-        return [sys.executable, str(FAKE_YTRAG)]
+        return [console_python(), str(FAKE_YTRAG)]
     exe = shutil.which("ytrag")
     if exe:
         return [exe]
+    for d in pipx_bin_dirs():
+        for name in ("ytrag.exe", "ytrag"):
+            if (d / name).is_file():
+                return [str(d / name)]
     pipx = shutil.which("pipx")
     if pipx:
         return [pipx, "run", "ytrag"]
+    try:
+        import importlib.util
+        if importlib.util.find_spec("pipx"):
+            return [console_python(), "-m", "pipx", "run", "ytrag"]
+    except (ImportError, ValueError):
+        pass
     return None
 
 
@@ -806,7 +840,7 @@ class ProcessRunner:
             rc = self.proc.wait()
             self.on_exit(rc, None)
         except FileNotFoundError:
-            self.on_exit(None, "ytrag was not found. Install it with:  pipx install ytrag")
+            self.on_exit(None, "ytrag was not found. " + INSTALL_HINT)
         except Exception as e:  # pragma: no cover - unexpected OS errors
             self.on_exit(None, f"Could not run ytrag: {type(e).__name__}: {e}")
 

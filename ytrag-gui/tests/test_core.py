@@ -125,6 +125,28 @@ class TestCommand(unittest.TestCase):
         self.assertNotIn("--per-volume", joined)
         self.assertIn("--no-keep-raw", joined)
 
+    def test_finds_ytrag_in_pipx_folder_when_not_on_path(self):
+        """Right after installing, Windows programs started from Explorer may not see the new
+        PATH; the app must still find ytrag in pipx's folder."""
+        d = tempfile.mkdtemp()
+        old_which, old_env = core.shutil.which, os.environ.get("PIPX_BIN_DIR")
+        try:
+            name = "ytrag.exe" if sys.platform.startswith("win") else "ytrag"
+            Path(d, name).write_text("")
+            core.shutil.which = lambda _n: None
+            os.environ["PIPX_BIN_DIR"] = d
+            self.assertEqual(core.resolve_command(), [str(Path(d) / name)])
+        finally:
+            core.shutil.which = old_which
+            if old_env is None:
+                os.environ.pop("PIPX_BIN_DIR", None)
+            else:
+                os.environ["PIPX_BIN_DIR"] = old_env
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_simulation_uses_console_python(self):
+        self.assertFalse(core.resolve_command(simulate=True)[0].lower().endswith("pythonw.exe"))
+
     def test_child_env(self):
         env = core.child_env("/x/tmp")
         self.assertEqual((env["TMPDIR"], env["TEMP"], env["TMP"]), ("/x/tmp",) * 3)

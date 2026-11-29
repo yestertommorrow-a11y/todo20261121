@@ -427,8 +427,9 @@ class YtragGUI:
         if not base:
             messagebox.showerror(
                 "ytrag not found",
-                "Neither 'ytrag' nor 'pipx' was found on PATH.\n\n"
-                "Install it with:\n    pipx install ytrag\nthen restart this app.\n\n"
+                "ytrag was not found on this computer.\n\n"
+                "Double-click Install-or-update-ytrag.bat in this folder (Windows),\n"
+                "or run:  pipx install ytrag\nthen restart this app.\n\n"
                 "Or tick 'Simulation mode' to try the app offline.")
             return
         self.url_var.set(values["url"])
@@ -496,8 +497,8 @@ class YtragGUI:
     def _check_ytrag(self):
         base = core.resolve_command(self.vars["simulate"].get())
         if not base:
-            messagebox.showerror("ytrag not found", "Neither 'ytrag' nor 'pipx' was found on PATH.\n\n"
-                                                    "Install it with:  pipx install ytrag")
+            messagebox.showerror("ytrag not found", "ytrag was not found on this computer.\n\n"
+                                                    + core.INSTALL_HINT)
             return
         self.check_btn.configure(state="disabled")
         self.nb.select(0)
