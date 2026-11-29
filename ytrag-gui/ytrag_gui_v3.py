@@ -116,8 +116,9 @@ class YtragGUI:
         for row, items in ((4, (("keep_vtt", "Keep raw VTT files"),
                                 ("english_labels", "English labels in output files"),
                                 ("backup", "Back up previous volumes before re-running"))),
-                           (5, (("auto_open", "Open output folder when finished"),
-                                ("simulate", "Simulation mode (offline test, no YouTube)")))):
+                           (5, (("merge", "Merge new videos into the existing library"),
+                                ("auto_open", "Open output folder when finished"),
+                                ("simulate", "Simulation mode (offline test)")))):
             checks = ttk.Frame(opts)
             checks.grid(row=row, column=0, columnspan=6, sticky="w", padx=4, pady=(2, 0))
             for key, text in items:
@@ -211,6 +212,9 @@ class YtragGUI:
                                                  ("modified", "Modified", 150, "w")))
         self.files_tree.bind("<Double-1>", self._open_selected_file)
         self._set_stats(None)
+        # merging needs the backup of the earlier transcripts, so the two are linked
+        self.vars["merge"].trace_add("write", lambda *_: self.vars["merge"].get() and self.vars["backup"].set(True))
+        self.vars["backup"].trace_add("write", lambda *_: self.vars["backup"].get() or self.vars["merge"].set(False))
 
     def _tree(self, parent, cols):
         frame = ttk.Frame(parent)
@@ -346,7 +350,8 @@ class YtragGUI:
             return
         vol = f"{v['volumes_written']}" + (f"/{v['volumes_expected']}" if v["volumes_expected"] else "")
         parts = [f"Videos checked: {v['checked']}" + (f"/{v['total']}" if v["total"] else ""),
-                 f"Transcripts: {v['transcripts']}", f"No transcript: {v['no_transcript']}",
+                 f"Transcripts: {v['transcripts']}", f"In library: {v['library']}",
+                 f"No transcript: {v['no_transcript']}",
                  f"Failed: {v['failed']}", f"Volumes: {vol}", f"Files: {v['files']} ({v['bytes']})"]
         self.stats_var.set("   |   ".join(parts))
 

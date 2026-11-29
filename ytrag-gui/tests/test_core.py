@@ -9,7 +9,9 @@ against the REAL ytrag pipeline (only its YouTube calls are faked). Without it, 
 built-in imitation in fake_ytrag.py is used.
 """
 
+import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -103,7 +105,7 @@ class TestValidation(unittest.TestCase):
         self.assertFalse(v["outdir"].startswith("~"))
 
     def test_bools_from_strings(self):
-        v, _ = self.check(True, keep_vtt="true", backup="0", english_labels="on")
+        v, _ = self.check(True, keep_vtt="true", backup="0", merge="false", english_labels="on")
         self.assertEqual((v["keep_vtt"], v["backup"], v["english_labels"]), (True, False, True))
 
 
@@ -329,6 +331,69 @@ class TestFullRuns(FullRunBase):
         self.assertEqual(len(backups), 3, "old volumes must be backed up before a re-run")
         self.assertEqual(v["checked"], 0)
         self.assertEqual(v["no_transcript"], 0)
+
+
+
+class TestMergeUpdates(FullRunBase):
+    """Channel had 12 videos at the first run and 15 at the update (3 new, one without subtitles)."""
+
+    def library(self, out):
+        proj = Path(out) / "ytrag-Demo Channel"
+        vols = sorted((proj / "rag-volumes").glob("*.txt"))
+        return proj, vols, {v.name: v.read_text(encoding="utf-8") for v in vols}
+
+    def test_update_merges_old_and_new(self):
+        self.run_session()                                   # first run: 12 videos, 9 transcripts
+        os.environ["YTRAG_FAKE_VIDEOS"] = "15"
+        s, data, _ = self.run_session()                      # update: 3 new videos
+        v = data["view"]
+        self.assertEqual(v["outcome"], "COMPLETED")
+        self.assertEqual(v["transcripts"], 2, "only the new videos are downloaded")
+        self.assertEqual(v["library"], 11, "9 earlier + 2 new transcripts")
+        self.assertEqual((v["volumes_written"], v["volumes_expected"]), (4, 4))
+        proj, vols, texts = self.library(self.out)
+        self.assertEqual(len(list((proj / "clean-transcripts").glob("*.md"))), 11)
+        index = [ln for t in texts.values() for ln in t.splitlines() if re.match(r"^\d+\. ", ln)]
+        self.assertEqual([int(x.split(".")[0]) for x in index], list(range(1, 12)), "one numbered index across volumes")
+        self.assertEqual(len(set(x.split(". ", 1)[1] for x in index)), 11, "no transcript twice")
+        for t in texts.values():
+            self.assertNotIn("FIN DE TRANSCRIPCION", t)
+        manifest = json.loads((proj / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["total_transcripts"], 11)
+        self.assertIn("Library after merge  : 11 transcripts  (2 new + 9 from earlier runs)",
+                      "\n".join(x[2] for x in data["log"]))
+
+        # The merged library must equal a fresh download of all 15 videos.
+        fresh = tempfile.mkdtemp()
+        try:
+            self.out, keep = fresh, self.out
+            self.run_session()
+            _p, _v, fresh_texts = self.library(fresh)
+            self.assertEqual(fresh_texts, texts, "merged volumes must match a full fresh run exactly")
+        finally:
+            shutil.rmtree(fresh, ignore_errors=True)
+            self.out = keep
+
+    def test_update_without_merge_keeps_ytrag_behaviour(self):
+        self.run_session(merge=False)
+        os.environ["YTRAG_FAKE_VIDEOS"] = "15"
+        _s, data, _ = self.run_session(merge=False)
+        v = data["view"]
+        self.assertEqual((v["transcripts"], v["library"]), (2, 2))
+        _p, _v, texts = self.library(self.out)
+        self.assertEqual(sum(t.count("\n## ") + t.startswith("## ") for t in texts.values()), 2)
+
+    def test_merge_needs_backup(self):
+        v, _ = core.validate(form(outdir=self.out, merge=True, backup=False))
+        self.assertTrue(v["backup"], "merging turns the backup on")
+
+    def test_nothing_new_leaves_library_alone(self):
+        self.run_session()
+        _p, _v, before = self.library(self.out)
+        _s, data, _ = self.run_session()
+        self.assertEqual(data["view"]["outcome"], "NOTHING NEW")
+        _p, _v, after = self.library(self.out)
+        self.assertEqual(before, after)
 
 
 if __name__ == "__main__":

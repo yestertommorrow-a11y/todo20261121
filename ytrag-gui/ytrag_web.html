@@ -149,6 +149,7 @@ code { font: 13px ui-monospace, Consolas, monospace; background: var(--code); pa
         <label><input type="checkbox" id="keep_vtt" name="keep_vtt"> Keep raw VTT files</label>
         <label><input type="checkbox" id="english_labels" name="english_labels"> English labels in output files</label>
         <label><input type="checkbox" id="backup" name="backup"> Back up previous volumes before re-running</label>
+        <label><input type="checkbox" id="merge" name="merge"> Merge new videos into the existing library</label>
         <label><input type="checkbox" id="auto_open" name="auto_open"> Open output folder when finished</label>
         <label><input type="checkbox" id="simulate" name="simulate"> Simulation mode (offline test)</label>
       </div>
@@ -187,6 +188,7 @@ code { font: 13px ui-monospace, Consolas, monospace; background: var(--code); pa
     <div class="tiles">
       <div class="tile"><b id="tChecked">0</b><span>Videos checked</span></div>
       <div class="tile"><b id="tTranscripts">0</b><span>Transcripts saved</span></div>
+      <div class="tile"><b id="tLibrary">0</b><span>In library</span></div>
       <div class="tile"><b id="tNone">0</b><span>No transcript</span></div>
       <div class="tile" id="tileFailed"><b id="tFailed">0</b><span>Failed</span></div>
       <div class="tile"><b id="tVolumes">0</b><span>Volume files</span></div>
@@ -230,7 +232,7 @@ code { font: 13px ui-monospace, Consolas, monospace; background: var(--code); pa
 const TOKEN = "__YTRAG_TOKEN__";
 const $ = (id) => document.getElementById(id);
 const FIELDS = ["url", "lang", "volumes", "override", "marker", "sleep_min", "sleep_max", "outdir"];
-const CHECKS = ["keep_vtt", "english_labels", "backup", "auto_open", "simulate"];
+const CHECKS = ["keep_vtt", "english_labels", "backup", "merge", "auto_open", "simulate"];
 let STAGES = ["Listing videos", "Downloading subtitles", "Cleaning transcripts", "Writing volumes"];
 let seq = 0, polling = null, running = false, lastFinished = false, logLines = [];
 
@@ -364,6 +366,7 @@ function render(data) {
   $("stageTxt").textContent = v.running ? (v.stage_text || "–") : (v.outcome || "");
   $("tChecked").textContent = v.total ? `${v.checked}/${v.total}` : v.checked;
   $("tTranscripts").textContent = v.transcripts;
+  $("tLibrary").textContent = v.library;
   $("tNone").textContent = v.no_transcript;
   $("tFailed").textContent = v.failed;
   $("tileFailed").classList.toggle("err", v.failed > 0);
@@ -452,6 +455,9 @@ $("refreshFiles").addEventListener("click", async () => {
   catch (e) { showError(e.message); }
 });
 $("simulate").addEventListener("change", () => ($("simBadge").hidden = !$("simulate").checked));
+// merging needs the backup of the earlier transcripts, so the two are linked
+$("merge").addEventListener("change", () => { if ($("merge").checked) $("backup").checked = true; });
+$("backup").addEventListener("change", () => { if (!$("backup").checked) $("merge").checked = false; });
 
 function selectTab(id) {
   document.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.pane === id)));

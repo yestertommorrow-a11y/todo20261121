@@ -60,8 +60,9 @@ The browser app can also hand you the whole folder as a ZIP.
    cancel or failure are now saved to `ytrag-partial-subtitles-…`, with the `ytrag rebuild`
    command to use them.
 6. **Re-runs replaced your volumes.** On a re-run, ytrag fetches only new videos, then deletes
-   the old volumes and writes new ones from the new videos alone. The old volumes are now
-   copied to `ytrag-<Channel>\_previous-versions\` first.
+   the old volumes and writes new ones from the new videos alone. v3 now **merges**: it copies
+   the library to `ytrag-<Channel>\_previous-versions\` (newest 5 kept), puts back the earlier
+   transcripts ytrag deleted, and rebuilds every volume from old + new. See "Updating a channel".
 7. **Bad default folder.** `cwd\rag-volumes` could point to `C:\Windows\System32` when the app
    was started by double-click. The default is now `Downloads\ytrag-output`.
 8. URLs without `https://` were accepted by the GUI, then rejected by ytrag. They are now fixed
@@ -79,6 +80,30 @@ New options:
 - Back up previous volumes.
 - Simulation mode.
 - Check ytrag (shows the version and help).
+
+## Updating a channel
+
+Run the same channel again into the same output folder. With **Merge new videos into the
+existing library** ticked (the default):
+
+- Only videos that are not in ytrag's download archive are downloaded.
+- The earlier transcripts are kept, and all volumes are rebuilt from old + new, using your
+  current settings for the target volume count and transcripts per volume.
+- The result is identical to downloading the whole channel from scratch. The tests check this
+  byte for byte against the real ytrag.
+
+Speed: downloading is the slow part. ytrag waits 10–20 s per video (plus 5 s before each
+subtitle file) so YouTube doesn't block it, and merging takes about a second. In a measured
+simulation, a 100-video channel with 5 new videos updated 14 times faster than downloading
+everything again. With real waits, that is minutes instead of roughly half an hour or more.
+
+Not covered:
+- Transcripts lost before v3 (for example, volumes replaced by an earlier re-run) can't be
+  recovered. Only what is in the folder when you press Start is kept.
+- Videos that failed earlier are tried again on every update, because ytrag doesn't record
+  failures in its archive.
+- If an earlier run used a different subtitle language, the old transcripts stay in that
+  language.
 
 ## Tests (simulated data entry)
 

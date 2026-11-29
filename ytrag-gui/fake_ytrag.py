@@ -75,9 +75,9 @@ def _download(temp_dir, langs, archive_path, hooks, stats):
         archived = {ln.split()[-1] for ln in Path(archive_path).read_text().splitlines() if ln.strip()}
     for i in range(1, N_VIDEOS + 1):
         v = _video(i)
-        time.sleep(DELAY)
-        if v["id"] in archived:
+        if v["id"] in archived:      # yt-dlp skips archived videos before its per-video wait
             continue
+        time.sleep(DELAY)
         if v["error"]:
             stats["errors"] += 1
             stats["failed_videos"].append(v["id"])
@@ -167,17 +167,23 @@ def run_imitation():
         sys.exit(0)
     print(f"\n  Processed: {len(vtts)} transcripts")
     per = args.per_volume or max(1, math.ceil(len(vtts) / max(1, args.target_volumes)))
+    # like ytrag: old clean transcripts are deleted and only this run's are written
+    for stale in (proj / "clean-transcripts").glob("*.md"):
+        stale.unlink()
     for f in vtts:
         base = re.sub(r"\.[a-z-]+\.vtt$", "", f.name)
+        date, title = base[:8], base[9:]
+        label = f"{date[:4]}-{date[4:6]}-{date[6:]} · {title}"
+        words = re.findall(r"^[a-z].*$", f.read_text(encoding="utf-8"), re.M)
+        paras = [" ".join(words[i:i + 6]).capitalize() for i in range(0, len(words), 6)]
+        body = "\n\n".join((f"[Fuente: {label}]\n{p}" if i % args.source_marker_frequency == 0 else p)
+                           for i, p in enumerate(paras))
         (proj / "clean-transcripts" / f"{base}.md").write_text(
-            f"## {base}\n**Idioma:** EN\n**Canal:** {CHANNEL}\n**Fecha:** Sin fecha\n---\n\n"
-            f"[Fuente: {base}]\ntext\n", encoding="utf-8")
-    total_vol = math.ceil(len(vtts) / per)
-    for v in range(total_vol):
-        time.sleep(DELAY / 2)
-        (proj / "rag-volumes" / f"{CHANNEL}_Vol{v + 1:02d}.txt").write_text(
-            f"=== COLECCIÓN: {CHANNEL} ===\n=== VOLUMEN: {v + 1} de {total_vol} ===\n"
-            f"\n---\n[FIN DE TRANSCRIPCION]\n---\n", encoding="utf-8")
+            f"## {label}\n**Idioma:** {langs[0].upper()}\n**Canal:** {CHANNEL}\n**Fecha:** {label[:10]}\n"
+            f"**Video:** {title}\n**Archivo fuente:** {f.name}\n---\n\n{body}", encoding="utf-8")
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import ytrag_core  # same volume format as ytrag's consolidator
+    total_vol = ytrag_core.rebuild_volumes(proj, CHANNEL, args.target_volumes, args.per_volume or 0)
     (proj / "manifest.json").write_text(json.dumps({"channel": CHANNEL}), encoding="utf-8")
     for f in vtts:
         f.unlink()

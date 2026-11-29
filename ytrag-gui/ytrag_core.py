@@ -19,7 +19,9 @@ Written against ytrag 2.3.0. Facts about ytrag this module relies on:
     "[Fuente: ...]", "**Idioma:**" ...). english_labels() rewrites them in English.
   * On a re-run, only videos missing from the archive are downloaded, and ytrag then
     DELETES the existing volumes and clean transcripts and writes new ones built from
-    the new videos alone. backup_existing() copies the old ones first.
+    the new videos alone. backup_existing() copies the old ones first, and
+    merge_library() puts the old transcripts back and rebuilds every volume from
+    old + new, so the library stays complete without downloading anything twice.
 """
 
 import json
@@ -73,6 +75,7 @@ DEFAULTS = {
     "keep_vtt": False,
     "english_labels": True,
     "backup": True,
+    "merge": True,
     "auto_open": False,
     "simulate": False,
 }
@@ -199,9 +202,11 @@ def validate(raw):
         return None, "The output path points to a file, not a folder."
     out["outdir"] = str(path)
 
-    for key in ("keep_vtt", "english_labels", "backup", "auto_open", "simulate"):
+    for key in ("keep_vtt", "english_labels", "backup", "merge", "auto_open", "simulate"):
         val = raw.get(key, DEFAULTS[key])
         out[key] = val if isinstance(val, bool) else str(val).lower() in ("1", "true", "yes", "on")
+    if out["merge"]:
+        out["backup"] = True  # merging restores the earlier transcripts from this backup
     return out, None
 
 
@@ -321,10 +326,11 @@ def scan_folder(out_dir, since=0.0):
     return data
 
 
-def backup_existing(out_dir):
-    """Copy existing volumes / clean transcripts before ytrag deletes them on a re-run."""
+def backup_existing(out_dir, keep=5):
+    """Copy existing volumes / clean transcripts before ytrag deletes them on a re-run.
+    Returns {project folder: backup folder}. Only the newest `keep` backups are kept."""
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    made = []
+    made = {}
     try:
         projects = [p for p in Path(out_dir).iterdir() if p.is_dir() and p.name.startswith("ytrag-")]
     except OSError:
@@ -335,8 +341,113 @@ def backup_existing(out_dir):
             if src.is_dir() and any(src.iterdir()):
                 dst = proj / BACKUP_DIR_NAME / stamp / sub
                 shutil.copytree(src, dst, dirs_exist_ok=True)
-                made.append(str(dst))
+                made[str(proj)] = str(dst.parent)
+        root = proj / BACKUP_DIR_NAME
+        if root.is_dir():
+            old = sorted(d for d in root.iterdir() if d.is_dir())
+            for d in old[:-keep] if len(old) > keep else []:
+                shutil.rmtree(d, ignore_errors=True)
     return made
+
+
+# ytrag's volume format (consolidator.create_volumes), reproduced so volumes can be rebuilt
+# from clean transcripts without downloading again.
+SEPARATOR = "\n\n---\n[FIN DE TRANSCRIPCION]\n---\n\n"
+RE_SOURCE_FILE = re.compile(r"^\*\*(?:Archivo fuente|Source file):\*\* (.+?)\s*$", re.M)
+
+
+def _transcript_base(md_path, text):
+    m = RE_SOURCE_FILE.search(text)
+    if m:
+        name = VTT_LANG_RE.sub("", m.group(1).strip())
+        return re.sub(r"\.vtt$", "", name, flags=re.I)
+    return md_path.stem
+
+
+def _channel_name(project_dir, fallback=""):
+    try:
+        ch = json.loads((Path(project_dir) / "manifest.json").read_text(encoding="utf-8")).get("channel")
+        if ch:
+            return ch
+    except Exception:
+        pass
+    return fallback or Path(project_dir).name[len("ytrag-"):]
+
+
+def rebuild_volumes(project_dir, channel, target_volumes, per_volume=0):
+    """Write every volume again from all clean transcripts, the same way ytrag does."""
+    proj = Path(project_dir)
+    clean, vols = proj / "clean-transcripts", proj / "rag-volumes"
+    items = []
+    for f in clean.glob("*.md"):
+        try:
+            text = f.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        items.append((_transcript_base(f, text), f.name, text.rstrip("\n")))
+    items.sort(key=lambda x: x[0])
+    n = len(items)
+    vols.mkdir(parents=True, exist_ok=True)
+    for stale in vols.glob("*_Vol*.txt"):
+        stale.unlink()
+    if not n:
+        return 0
+    per = per_volume or max(1, math.ceil(n / max(1, target_volumes)))
+    total = math.ceil(n / per)
+    for v in range(total):
+        start = v * per
+        batch = items[start:start + per]
+        parts = [f"=== COLECCIÓN: {channel} ===\n", f"=== VOLUMEN: {v + 1} de {total} ===\n",
+                 f"=== CONTENIDO: Transcripciones {start + 1} a {start + len(batch)} ===\n\n"]
+        for i, (_base, _name, text) in enumerate(batch):
+            parts.append(text)
+            if i < len(batch) - 1:
+                parts.append(SEPARATOR)
+        parts += ["\n\n" + "=" * 60 + "\n", "=== ÍNDICE DE ESTE VOLUMEN ===\n", "=" * 60 + "\n\n",
+                  "\n".join(f"{start + i + 1}. {b}" for i, (b, _n, _t) in enumerate(batch)), "\n"]
+        (vols / f"{channel}_Vol{v + 1:02d}.txt").write_text("".join(parts), encoding="utf-8")
+    try:
+        mpath = proj / "manifest.json"
+        manifest = json.loads(mpath.read_text(encoding="utf-8")) if mpath.is_file() else {}
+        manifest.update({"generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "channel": channel,
+                         "total_transcripts": n, "clean_transcripts": [x[1] for x in items],
+                         "volumes": [f"{channel}_Vol{v + 1:02d}.txt" for v in range(total)],
+                         "merged_by": f"ytrag GUI {APP_VERSION}"})
+        mpath.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+    return total
+
+
+def merge_library(project_dir, backup_dir, since, target_volumes, per_volume=0, channel=""):
+    """After a re-run: put back the earlier transcripts ytrag deleted, then rebuild all volumes.
+    Returns None when there was nothing to merge, else a dict with the numbers."""
+    proj = Path(project_dir)
+    clean = proj / "clean-transcripts"
+    old_dir = Path(backup_dir) / "clean-transcripts"
+    if not old_dir.is_dir():
+        return None
+    clean.mkdir(parents=True, exist_ok=True)
+
+    def changed(f):                       # new or rewritten by ytrag in this run (no file times:
+        old = old_dir / f.name            # those are coarse on FAT32 / exFAT drives)
+        try:
+            return not old.is_file() or old.read_bytes() != f.read_bytes()
+        except OSError:
+            return True
+    new = [f for f in clean.glob("*.md") if changed(f)]
+    restored = 0
+    for f in old_dir.glob("*.md"):
+        target = clean / f.name
+        if not target.exists():           # a newer copy of the same video wins
+            shutil.copy2(f, target)
+            restored += 1
+    if not new and not restored:
+        return None                       # ytrag changed nothing; leave the library as it is
+    ch = _channel_name(proj, channel)
+    volumes = rebuild_volumes(proj, ch, target_volumes, per_volume)
+    total = len(list(clean.glob("*.md")))
+    return {"total": total, "new": len(new), "restored": restored, "volumes": volumes}
 
 
 ENGLISH_RULES = [
@@ -441,6 +552,7 @@ class Tracker:
         self.download_start = 0.0
         self.outcome = None
         self.in_traceback = False
+        self.library_total = None   # transcripts in the whole library after a merge
 
     # ---------------------------------------------------------------- issues
     def add_issue(self, level, text):
@@ -637,6 +749,7 @@ class Tracker:
             "total": self.total,
             "checked": self.checked,
             "transcripts": self.transcripts(),
+            "library": self.library_total if self.library_total is not None else self.transcripts(),
             "no_transcript": self.no_transcript(),
             "failed": self.errors,
             "volumes_written": self.volumes_written,
@@ -737,6 +850,7 @@ class RunSession:
         self.end_ts = 0.0
         self.cancel_requested = False
         self.rows = []
+        self.backups = {}
 
     # ---------------------------------------------------------------- logging
     def _log(self, text, kind="out"):
@@ -756,14 +870,19 @@ class RunSession:
         self.running = True
 
         if self.v["backup"] and baseline:
-            made = backup_existing(self.out_dir)
-            if made:
-                self._log(f"Backed up {len(made)} existing folder(s) to {BACKUP_DIR_NAME}/", "info")
+            self.backups = backup_existing(self.out_dir)
+            if self.backups:
+                self._log(f"Backed up the existing library to ytrag-<channel>/{BACKUP_DIR_NAME}/", "info")
                 with self.lock:
-                    self.tracker.add_issue(
-                        "info", "This folder already has ytrag output. Only new videos will be fetched, "
-                                "and ytrag rebuilds the volumes from them alone. The previous volumes were "
-                                f"copied to ytrag-<channel>/{BACKUP_DIR_NAME}/.")
+                    if self.v["merge"]:
+                        self.tracker.add_issue(
+                            "info", "Updating an existing library: only new videos are downloaded, then "
+                                    "they are merged with the earlier transcripts and all volumes are rebuilt.")
+                    else:
+                        self.tracker.add_issue(
+                            "info", "This folder already has ytrag output. Only new videos will be fetched, "
+                                    "and with merging off the volumes will hold only those. The previous "
+                                    f"volumes were copied to ytrag-<channel>/{BACKUP_DIR_NAME}/.")
 
         cmd = build_command(self.base_cmd, self.v)
         self._log("$ " + quote_cmd(cmd), "cmd")
@@ -886,6 +1005,19 @@ class RunSession:
         else:
             shutil.rmtree(self.tmp_dir, ignore_errors=True)
 
+        if proj and self.v["merge"] and self.backups.get(str(proj)):
+            with self.lock:
+                t.status = "Merging with earlier runs..."
+            res = merge_library(proj, self.backups[str(proj)], self.start_ts, self.v["volumes"],
+                                self.v["override"], t.channel)
+            if res:
+                self._log(f"Merged: {res['new']} new + {res['restored']} earlier transcripts = "
+                          f"{res['total']} in the library, written as {res['volumes']} volume file(s).", "info")
+                with self.lock:
+                    t.library_total = res["total"]
+                    t.volumes_written = t.volumes_expected = res["volumes"]
+                    t.merged = res
+
         if proj and self.v["english_labels"]:
             n = english_labels(proj)
             if n:
@@ -930,6 +1062,10 @@ class RunSession:
         L.append(f"Transcripts saved    : {t.transcripts()}")
         L.append(f"No transcript        : {t.no_transcript()}  (no subtitles in '{self.v['lang']}')")
         L.append(f"Failed               : {t.errors}")
+        merged = getattr(t, "merged", None)
+        if merged:
+            L.append(f"Library after merge  : {merged['total']} transcripts  ({merged['new']} new + "
+                     f"{merged['restored']} from earlier runs)")
         vol = (f"{t.volumes_written}" + (f" of {t.volumes_expected}" if t.volumes_expected else ""))
         L.append(f"Volume files         : {vol}")
         L.append(f"Language / labels    : {self.v['lang']} / "
