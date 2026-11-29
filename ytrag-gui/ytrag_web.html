@@ -1,0 +1,542 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ytrag Web GUI</title>
+<style>
+:root {
+  --bg: #f4f5f7; --panel: #ffffff; --ink: #1d2330; --muted: #5d6676; --line: #dde1e8;
+  --accent: #2557d6; --accent-ink: #ffffff; --ok: #1f7a3d; --warn: #b35c00; --err: #c0262d;
+  --info: #2557d6; --track: #e7eaf0; --code: #f7f8fa; --shadow: 0 1px 2px rgba(20,30,50,.06);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111418; --panel: #1a1e24; --ink: #e6e9ee; --muted: #9aa3b2; --line: #2c323b;
+    --accent: #6d95ff; --accent-ink: #0d1117; --ok: #4cc26a; --warn: #f0a040; --err: #ff6b6b;
+    --info: #6d95ff; --track: #2a3038; --code: #14171c; --shadow: none;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111418; --panel: #1a1e24; --ink: #e6e9ee; --muted: #9aa3b2; --line: #2c323b;
+  --accent: #6d95ff; --accent-ink: #0d1117; --ok: #4cc26a; --warn: #f0a040; --err: #ff6b6b;
+  --info: #6d95ff; --track: #2a3038; --code: #14171c; --shadow: none;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 1040px; margin: 0 auto; padding: 18px 16px 40px; }
+header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+h1 { font-size: 22px; margin: 4px 0 2px; letter-spacing: -.01em; }
+.sub { color: var(--muted); margin: 0 0 14px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  padding: 14px 16px; margin: 12px 0; box-shadow: var(--shadow); }
+.card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+  margin: 0 0 10px; font-weight: 600; }
+label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+input[type=text], input[type=number] { width: 100%; padding: 8px 10px; border: 1px solid var(--line);
+  border-radius: 7px; background: var(--panel); color: var(--ink); font: inherit; min-width: 0; }
+input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+input.bad { border-color: var(--err); }
+.hint { font-size: 12px; color: var(--muted); margin-top: 3px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 16px; }
+.row { display: flex; gap: 8px; align-items: center; }
+.row > input { flex: 1; }
+.checks { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 12px; }
+.checks label { display: flex; gap: 7px; align-items: center; color: var(--ink); font-size: 14px; margin: 0; cursor: pointer; }
+button { font: inherit; padding: 8px 14px; border-radius: 7px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--ink); cursor: pointer; white-space: nowrap; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+button.danger { color: var(--err); }
+button:disabled { opacity: .5; cursor: not-allowed; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 4px; }
+.alert { border-radius: 8px; padding: 10px 12px; margin: 10px 0 0; font-size: 14px; display: none; }
+.alert.show { display: block; }
+.alert.err { background: color-mix(in srgb, var(--err) 12%, transparent); color: var(--err); }
+.alert.warn { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
+.badge { font-size: 12px; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
+.badge.sim { color: var(--warn); border-color: var(--warn); }
+.stages { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 10px; font-size: 14px; }
+.stage { color: var(--muted); }
+.stage.active { color: var(--accent); font-weight: 600; }
+.stage.done { color: var(--ok); }
+#status { font-weight: 600; font-size: 16px; margin: 4px 0 10px; overflow-wrap: anywhere; }
+.barlabel { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); margin-top: 8px; gap: 10px; }
+.bar { height: 10px; background: var(--track); border-radius: 99px; overflow: hidden; margin-top: 4px; position: relative; }
+.bar > i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 99px; transition: width .35s ease; }
+.bar.ok > i { background: var(--ok); }
+.bar.indet > i { width: 30% !important; position: absolute; animation: slide 1.3s ease-in-out infinite; }
+@keyframes slide { 0% { left: -30%; } 100% { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .bar.indet > i { animation: none; width: 100% !important; opacity: .35; } }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin-top: 14px; }
+.tile { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.tile b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+.tile span { font-size: 12px; color: var(--muted); }
+.tile.err b { color: var(--err); }
+.meta { font-size: 13px; color: var(--muted); margin-top: 10px; overflow-wrap: anywhere; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 0 -16px 10px; padding: 0 12px; overflow-x: auto; }
+.tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted); padding: 8px 10px; }
+.tabs button[aria-selected=true] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+.pane { display: none; }
+.pane.show { display: block; }
+pre { background: var(--code); border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin: 0;
+  height: 320px; overflow: auto; font: 12.5px/1.45 ui-monospace, Consolas, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+pre .cmd { color: var(--info); } pre .info { color: var(--warn); } pre .summary { color: var(--ok); }
+.tablewrap { max-height: 340px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { position: sticky; top: 0; background: var(--panel); font-weight: 600; color: var(--muted); }
+td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+td.lvl-error { color: var(--err); font-weight: 600; } td.lvl-warning { color: var(--warn); font-weight: 600; } td.lvl-info { color: var(--info); }
+td a { color: var(--accent); overflow-wrap: anywhere; }
+.empty { color: var(--muted); padding: 14px; font-size: 14px; }
+dialog { border: 1px solid var(--line); border-radius: 12px; padding: 0; width: min(640px, calc(100vw - 32px));
+  background: var(--panel); color: var(--ink); }
+dialog::backdrop { background: rgba(0,0,0,.4); }
+.dlg-head { padding: 14px 16px 8px; }
+.dlg-head h3 { margin: 0 0 8px; font-size: 17px; }
+.dlg-list { max-height: 46vh; overflow: auto; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.dlg-list button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 8px 16px; }
+.dlg-list button:hover { background: var(--track); }
+.dlg-foot { display: flex; justify-content: space-between; gap: 8px; padding: 12px 16px; flex-wrap: wrap; }
+.quick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.quick button { padding: 4px 10px; font-size: 13px; }
+#offline { display: none; }
+#offline.show { display: block; }
+code { font: 13px ui-monospace, Consolas, monospace; background: var(--code); padding: 1px 5px; border-radius: 4px; border: 1px solid var(--line); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>ytrag Web GUI</h1>
+      <p class="sub">YouTube transcripts to RAG-ready volumes, saved to a folder on your own computer.</p>
+    </div>
+    <div class="row"><span id="simBadge" class="badge sim" hidden>Simulation mode</span><span class="badge" id="verBadge">v3</span></div>
+  </header>
+
+  <div id="offline" class="card" role="alert">
+    <h2>Start the local helper first</h2>
+    <p>This page runs ytrag through a small helper program on your computer, which also saves the files to the folder you choose. Open a terminal in the folder that holds these files and run:</p>
+    <p><code>py ytrag_web.py</code> &nbsp;(Windows) or <code>python3 ytrag_web.py</code> &nbsp;(macOS / Linux)</p>
+    <p>Your browser then opens this page automatically. Add <code>--simulate</code> to try it without YouTube.</p>
+  </div>
+
+  <form id="form" autocomplete="off" novalidate>
+    <section class="card">
+      <h2>YouTube link</h2>
+      <label for="url">Channel, playlist or video URL</label>
+      <input type="text" id="url" name="url" placeholder="https://www.youtube.com/@ChannelName" spellcheck="false">
+    </section>
+
+    <section class="card">
+      <h2>Settings</h2>
+      <div class="grid">
+        <div><label for="lang">Subtitle language</label><input type="text" id="lang" name="lang" spellcheck="false">
+          <div class="hint">en = English. Several: en,es</div></div>
+        <div><label for="volumes">Target RAG volumes</label><input type="number" id="volumes" name="volumes" min="1" max="1000" step="1">
+          <div class="hint">NotebookLM: 50 (Plus: 100)</div></div>
+        <div><label for="override">Transcripts per volume</label><input type="number" id="override" name="override" min="0" step="1">
+          <div class="hint">0 = automatic</div></div>
+        <div><label for="marker">Source marker every N paragraphs</label><input type="number" id="marker" name="marker" min="1" step="1"></div>
+        <div><label for="sleep_min">Wait between videos, min (seconds)</label><input type="number" id="sleep_min" name="sleep_min" min="0" step="any">
+          <div class="hint">Lower is faster, but YouTube may rate-limit</div></div>
+        <div><label for="sleep_max">Wait between videos, max (seconds)</label><input type="number" id="sleep_max" name="sleep_max" min="0" step="any"></div>
+      </div>
+      <div class="checks">
+        <label><input type="checkbox" id="keep_vtt" name="keep_vtt"> Keep raw VTT files</label>
+        <label><input type="checkbox" id="english_labels" name="english_labels"> English labels in output files</label>
+        <label><input type="checkbox" id="backup" name="backup"> Back up previous volumes before re-running</label>
+        <label><input type="checkbox" id="auto_open" name="auto_open"> Open output folder when finished</label>
+        <label><input type="checkbox" id="simulate" name="simulate"> Simulation mode (offline test)</label>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Save output to</h2>
+      <label for="outdir">Folder on your computer</label>
+      <div class="row">
+        <input type="text" id="outdir" name="outdir" spellcheck="false">
+        <button type="button" id="browseBtn">Browse&hellip;</button>
+      </div>
+      <div class="hint">A folder named <b>ytrag-&lt;Channel&gt;</b> is created inside it, with rag-volumes, clean-transcripts and a run report.</div>
+    </section>
+
+    <div class="actions">
+      <button type="submit" class="primary" id="startBtn">&#9654; Start</button>
+      <button type="button" class="danger" id="cancelBtn" disabled>&#9632; Cancel</button>
+      <button type="button" id="openBtn">Open output folder</button>
+      <button type="button" id="zipBtn" disabled>Download ZIP</button>
+      <button type="button" id="saveLogBtn">Save log</button>
+      <button type="button" id="checkBtn">Check ytrag</button>
+    </div>
+    <div id="formError" class="alert err" role="alert"></div>
+    <div id="notice" class="alert warn" role="status"></div>
+  </form>
+
+  <section class="card" aria-live="polite">
+    <h2>Progress</h2>
+    <div class="stages" id="stages"></div>
+    <div id="status">Ready. Enter a YouTube link and press Start.</div>
+    <div class="barlabel"><span>Overall</span><span id="overallTxt">0%</span></div>
+    <div class="bar" id="overallBar"><i></i></div>
+    <div class="barlabel"><span>Current step</span><span id="stageTxt">&ndash;</span></div>
+    <div class="bar" id="stageBar"><i></i></div>
+    <div class="tiles">
+      <div class="tile"><b id="tChecked">0</b><span>Videos checked</span></div>
+      <div class="tile"><b id="tTranscripts">0</b><span>Transcripts saved</span></div>
+      <div class="tile"><b id="tNone">0</b><span>No transcript</span></div>
+      <div class="tile" id="tileFailed"><b id="tFailed">0</b><span>Failed</span></div>
+      <div class="tile"><b id="tVolumes">0</b><span>Volume files</span></div>
+      <div class="tile"><b id="tFiles">0</b><span>Files written</span></div>
+    </div>
+    <div class="meta" id="meta">Elapsed 00:00</div>
+    <div class="meta" id="lastEvent">Last message: &ndash;</div>
+  </section>
+
+  <section class="card">
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true" data-pane="paneLog">Live log</button>
+      <button role="tab" aria-selected="false" data-pane="paneIssues" id="issuesTab">Issues (0)</button>
+      <button role="tab" aria-selected="false" data-pane="paneFiles">Output files</button>
+      <button role="tab" aria-selected="false" data-pane="paneSummary">Summary</button>
+    </div>
+    <div class="pane show" id="paneLog"><pre id="log"></pre></div>
+    <div class="pane" id="paneIssues"><div class="tablewrap"><table><thead><tr><th>Time</th><th>Level</th><th>Message</th></tr></thead><tbody id="issuesBody"></tbody></table></div></div>
+    <div class="pane" id="paneFiles"><div class="row" style="margin-bottom:8px"><button type="button" id="refreshFiles">Refresh</button><span class="hint">Click a file to download a copy through the browser. The originals stay in your folder.</span></div>
+      <div class="tablewrap"><table><thead><tr><th>File</th><th class="num">Size</th><th>Modified</th></tr></thead><tbody id="filesBody"></tbody></table></div></div>
+    <div class="pane" id="paneSummary"><pre id="summary">The summary appears here when a run ends.</pre></div>
+  </section>
+</main>
+
+<dialog id="dirDlg" aria-labelledby="dlgTitle">
+  <div class="dlg-head">
+    <h3 id="dlgTitle">Choose a folder</h3>
+    <div class="row"><input type="text" id="dlgPath" aria-label="Folder path" spellcheck="false"><button type="button" id="dlgGo">Go</button></div>
+    <div class="quick" id="dlgQuick"></div>
+    <div class="alert err" id="dlgErr"></div>
+  </div>
+  <div class="dlg-list" id="dlgList"></div>
+  <div class="dlg-foot">
+    <div class="row"><button type="button" id="dlgUp">&uarr; Up</button><button type="button" id="dlgNative">System dialog&hellip;</button></div>
+    <div class="row"><button type="button" id="dlgCancel">Cancel</button><button type="button" class="primary" id="dlgUse">Use this folder</button></div>
+  </div>
+</dialog>
+
+<script>
+"use strict";
+const TOKEN = "__YTRAG_TOKEN__";
+const $ = (id) => document.getElementById(id);
+const FIELDS = ["url", "lang", "volumes", "override", "marker", "sleep_min", "sleep_max", "outdir"];
+const CHECKS = ["keep_vtt", "english_labels", "backup", "auto_open", "simulate"];
+let STAGES = ["Listing videos", "Downloading subtitles", "Cleaning transcripts", "Writing volumes"];
+let seq = 0, polling = null, running = false, lastFinished = false, logLines = [];
+
+const offline = TOKEN.startsWith("__");
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { ...opts, headers: { "Content-Type": "application/json", "X-Ytrag-Token": TOKEN, ...(opts.headers || {}) } });
+  let data = {};
+  try { data = await res.json(); } catch (_) { /* empty body */ }
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+}
+const post = (path, body) => api(path, { method: "POST", body: JSON.stringify(body || {}) });
+
+function formData() {
+  const d = {};
+  FIELDS.forEach((k) => (d[k] = $(k).value));
+  CHECKS.forEach((k) => (d[k] = $(k).checked));
+  return d;
+}
+function fillForm(s) {
+  FIELDS.forEach((k) => { if (s[k] !== undefined) $(k).value = s[k]; });
+  CHECKS.forEach((k) => { if (s[k] !== undefined) $(k).checked = !!s[k]; });
+  $("simBadge").hidden = !$("simulate").checked;
+}
+function showError(msg) {
+  const el = $("formError");
+  el.textContent = msg || "";
+  el.classList.toggle("show", !!msg);
+  FIELDS.forEach((k) => $(k).classList.remove("bad"));
+  if (!msg) return;
+  const m = msg.toLowerCase();
+  const map = { url: ["url", "youtube link"], lang: ["language"], volumes: ["target rag"], override: ["per volume"],
+    marker: ["marker"], sleep_max: ["maximum wait"], sleep_min: ["minimum wait"], outdir: ["folder", "path"] };
+  for (const [k, words] of Object.entries(map)) {
+    if (words.some((w) => m.includes(w))) { $(k).classList.add("bad"); $(k).focus(); break; }
+  }
+}
+function notice(msg) { $("notice").textContent = msg || ""; $("notice").classList.toggle("show", !!msg); }
+
+function setRunning(on) {
+  running = on;
+  $("startBtn").disabled = on;
+  $("cancelBtn").disabled = !on;
+  $("checkBtn").disabled = on;
+  document.querySelectorAll("#form input, #browseBtn").forEach((el) => (el.disabled = on));
+}
+
+// ---------------------------------------------------------------- rendering
+function renderStages(idx, allDone) {
+  $("stages").innerHTML = "";
+  STAGES.forEach((name, i) => {
+    const s = document.createElement("span");
+    let mark = "○";
+    s.className = "stage";
+    if (allDone || (idx >= 0 && i < idx)) { s.classList.add("done"); mark = "✓"; }
+    else if (i === idx) { s.classList.add("active"); mark = "▶"; }
+    s.textContent = `${mark} ${name}`;
+    $("stages").appendChild(s);
+  });
+}
+function setBar(id, pct, ok) {
+  const bar = $(id);
+  bar.classList.toggle("indet", pct === null);
+  bar.classList.toggle("ok", !!ok);
+  bar.firstElementChild.style.width = pct === null ? "" : `${Math.max(0, Math.min(100, pct))}%`;
+}
+function appendLog(entries) {
+  if (!entries.length) return;
+  const pre = $("log");
+  const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
+  const frag = document.createDocumentFragment();
+  for (const [, kind, text] of entries) {
+    logLines.push(text);
+    const span = document.createElement("span");
+    if (kind !== "out") span.className = kind;
+    span.textContent = text + "\n";
+    frag.appendChild(span);
+  }
+  pre.appendChild(frag);
+  while (pre.childNodes.length > 5000) pre.removeChild(pre.firstChild);
+  if (logLines.length > 5000) logLines = logLines.slice(-5000);
+  if (atBottom) pre.scrollTop = pre.scrollHeight;
+}
+function renderIssues(issues) {
+  $("issuesTab").textContent = `Issues (${issues.length})`;
+  const body = $("issuesBody");
+  if (body.childElementCount === issues.length) return;
+  body.innerHTML = "";
+  if (!issues.length) { body.innerHTML = '<tr><td colspan="3" class="empty">No issues.</td></tr>'; return; }
+  for (const [t, level, msg] of issues) {
+    const tr = document.createElement("tr");
+    [t, level, msg].forEach((txt, i) => {
+      const td = document.createElement("td");
+      td.textContent = i === 1 ? txt.toUpperCase() : txt;
+      if (i === 1) td.className = `lvl-${level}`;
+      tr.appendChild(td);
+    });
+    body.appendChild(tr);
+  }
+}
+let lastRowsSig = "";
+function renderFiles(rows) {
+  const sig = JSON.stringify(rows.slice(0, 40));
+  if (sig === lastRowsSig) return;
+  lastRowsSig = sig;
+  const body = $("filesBody");
+  body.innerHTML = "";
+  if (!rows.length) { body.innerHTML = '<tr><td colspan="3" class="empty">No files yet.</td></tr>'; return; }
+  for (const [name, size, mod] of rows) {
+    const tr = document.createElement("tr");
+    const a = document.createElement("a");
+    a.href = `/api/download?token=${encodeURIComponent(TOKEN)}&path=${encodeURIComponent(name)}`;
+    a.textContent = name;
+    const td1 = document.createElement("td"); td1.appendChild(a);
+    const td2 = document.createElement("td"); td2.className = "num"; td2.textContent = size;
+    const td3 = document.createElement("td"); td3.textContent = mod;
+    tr.append(td1, td2, td3);
+    body.appendChild(tr);
+  }
+}
+function render(data) {
+  const v = data.view || {};
+  if (!v.stages) return;
+  const done = v.outcome === "COMPLETED";
+  renderStages(v.stage, done);
+  $("status").textContent = v.status + (v.channel && v.running ? `  (${v.channel})` : "");
+  setBar("overallBar", v.running && v.stage === 0 ? null : v.overall_pct, done);
+  $("overallTxt").textContent = `${Math.round(v.overall_pct)}%` + (v.eta ? ` – about ${v.eta} left` : "");
+  setBar("stageBar", v.running ? v.stage_pct : (done ? 100 : (v.stage_pct || 0)), done);
+  $("stageTxt").textContent = v.running ? (v.stage_text || "–") : (v.outcome || "");
+  $("tChecked").textContent = v.total ? `${v.checked}/${v.total}` : v.checked;
+  $("tTranscripts").textContent = v.transcripts;
+  $("tNone").textContent = v.no_transcript;
+  $("tFailed").textContent = v.failed;
+  $("tileFailed").classList.toggle("err", v.failed > 0);
+  $("tVolumes").textContent = v.volumes_expected ? `${v.volumes_written}/${v.volumes_expected}` : v.volumes_written;
+  $("tFiles").textContent = v.files;
+  $("meta").textContent = `Elapsed ${v.elapsed}` + (v.files ? `  ·  ${v.files} files, ${v.bytes}` : "") +
+    (v.project_dir ? `  ·  ${v.project_dir}` : `  ·  ${data.out_dir || ""}`);
+  $("lastEvent").textContent = "Last message: " + (v.last_event || "–");
+  appendLog(data.log || []);
+  seq = data.seq || seq;
+  renderIssues(data.issues || []);
+  renderFiles(data.rows || []);
+  if (data.finished && !lastFinished) {
+    lastFinished = true;
+    setRunning(false);
+    stopPolling();
+    $("zipBtn").disabled = !v.project_dir;
+    showSummary();
+    if (v.outcome !== "COMPLETED") notice(`Run ended: ${v.outcome}. See the Issues tab for details.`);
+  }
+}
+function showSummary() {
+  const i = logLines.map((l) => l.startsWith("RUN SUMMARY")).lastIndexOf(true);
+  if (i > 0) $("summary").textContent = logLines.slice(i - 1).join("\n");
+}
+
+// ---------------------------------------------------------------- polling
+async function pollOnce() {
+  try {
+    const data = await api(`/api/state?since=${seq}`);
+    if (data.idle) { stopPolling(); return; }
+    render(data);
+  } catch (e) {
+    $("status").textContent = "Lost contact with the local helper (ytrag_web.py). Is it still running?";
+  }
+}
+function startPolling() { stopPolling(); polling = setInterval(pollOnce, 700); pollOnce(); }
+function stopPolling() { if (polling) clearInterval(polling); polling = null; }
+
+// ---------------------------------------------------------------- actions
+$("form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  if (running) return;
+  showError(""); notice("");
+  try {
+    const res = await post("/api/start", formData());
+    fillForm(res.values);
+    seq = 0; logLines = []; lastFinished = false; lastRowsSig = "";
+    $("log").textContent = ""; $("summary").textContent = "The summary appears here when a run ends.";
+    $("issuesBody").innerHTML = ""; $("filesBody").innerHTML = "";
+    $("zipBtn").disabled = true;
+    selectTab("paneLog");
+    setRunning(true);
+    startPolling();
+  } catch (e) { showError(e.message); }
+});
+$("cancelBtn").addEventListener("click", async () => {
+  $("cancelBtn").disabled = true;
+  try { await post("/api/cancel"); } catch (e) { showError(e.message); }
+});
+$("openBtn").addEventListener("click", async () => {
+  try { const r = await post("/api/open-folder"); if (!r.ok) notice(r.error); } catch (e) { showError(e.message); }
+});
+$("zipBtn").addEventListener("click", () => { window.location.href = `/api/zip?token=${encodeURIComponent(TOKEN)}`; });
+$("saveLogBtn").addEventListener("click", () => {
+  if (!logLines.length) { notice("The log is empty."); return; }
+  const blob = new Blob([logLines.join("\n") + "\n"], { type: "text/plain;charset=utf-8" });
+  const a = document.createElement("a");
+  const ts = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+  a.href = URL.createObjectURL(blob); a.download = `ytrag_log_${ts}.txt`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+});
+$("checkBtn").addEventListener("click", async () => {
+  $("checkBtn").disabled = true;
+  selectTab("paneLog");
+  appendLog([[0, "cmd", "Checking ytrag..."]]);
+  try {
+    const r = await api(`/api/ytrag-info?simulate=${$("simulate").checked ? 1 : 0}`);
+    appendLog(r.text.split("\n").map((t) => [0, "out", t]));
+  } catch (e) { showError(e.message); }
+  $("checkBtn").disabled = running;
+});
+$("refreshFiles").addEventListener("click", async () => {
+  try { const r = await api(`/api/files?path=${encodeURIComponent($("outdir").value)}`); lastRowsSig = ""; renderFiles(r.rows); }
+  catch (e) { showError(e.message); }
+});
+$("simulate").addEventListener("change", () => ($("simBadge").hidden = !$("simulate").checked));
+
+function selectTab(id) {
+  document.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.pane === id)));
+  document.querySelectorAll(".pane").forEach((p) => p.classList.toggle("show", p.id === id));
+}
+document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => selectTab(b.dataset.pane)));
+
+// ---------------------------------------------------------------- folder dialog
+const dlg = $("dirDlg");
+let dlgParent = "", dlgReq = 0;
+async function loadDir(path) {
+  $("dlgErr").classList.remove("show");
+  const mine = ++dlgReq;                       // ignore answers to older clicks
+  try {
+    const r = await api(`/api/list-dirs?path=${encodeURIComponent(path || "")}`);
+    if (mine !== dlgReq) return;
+    $("dlgPath").value = r.path;
+    dlgParent = r.parent;
+    $("dlgUp").disabled = !r.parent;
+    if (r.error) { $("dlgErr").textContent = r.error; $("dlgErr").classList.add("show"); }
+    const list = $("dlgList");
+    list.innerHTML = "";
+    if (!r.dirs.length) list.innerHTML = '<div class="empty">No sub-folders here. You can still use this folder.</div>';
+    for (const name of r.dirs) {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = "📁  " + name;
+      const sep = r.path.includes("\\") ? "\\" : "/";
+      b.addEventListener("click", () => loadDir(r.path.replace(/[\\/]$/, "") + sep + name));
+      list.appendChild(b);
+    }
+    const quick = $("dlgQuick");
+    quick.innerHTML = "";
+    for (const q of [...(r.quick || []), ...(r.roots || [])]) {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = q === r.home ? "Home" : q.split(/[\\/]/).filter(Boolean).pop() || q;
+      b.title = q;
+      b.addEventListener("click", () => loadDir(q));
+      quick.appendChild(b);
+    }
+  } catch (e) { $("dlgErr").textContent = e.message; $("dlgErr").classList.add("show"); }
+}
+$("browseBtn").addEventListener("click", () => { dlg.showModal(); loadDir($("outdir").value); });
+$("dlgGo").addEventListener("click", () => loadDir($("dlgPath").value));
+$("dlgPath").addEventListener("input", () => { dlgReq++; });   // typing wins over a listing still loading
+$("dlgPath").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); loadDir($("dlgPath").value); } });
+$("dlgUp").addEventListener("click", () => dlgParent && loadDir(dlgParent));
+$("dlgCancel").addEventListener("click", () => dlg.close());
+$("dlgUse").addEventListener("click", () => { $("outdir").value = $("dlgPath").value; dlg.close(); });
+$("dlgNative").addEventListener("click", async () => {
+  $("dlgNative").disabled = true;
+  try {
+    const r = await post("/api/pick-folder", { initial: $("dlgPath").value });
+    if (r.path) { $("outdir").value = r.path; dlg.close(); }
+    else if (r.error) { $("dlgErr").textContent = r.error; $("dlgErr").classList.add("show"); }
+  } catch (e) { $("dlgErr").textContent = e.message; $("dlgErr").classList.add("show"); }
+  $("dlgNative").disabled = false;
+});
+
+// ---------------------------------------------------------------- start up
+(async function init() {
+  renderStages(-1, false);
+  if (offline) {
+    $("offline").classList.add("show");
+    document.querySelectorAll("#form input, #form button").forEach((el) => (el.disabled = true));
+    return;
+  }
+  try {
+    const cfg = await api("/api/config");
+    STAGES = cfg.stages || STAGES;
+    fillForm(cfg.settings);
+    $("verBadge").textContent = "v" + cfg.version;
+    if (!cfg.ytrag_found && !cfg.settings.simulate)
+      notice("ytrag was not found on this computer. Install it with:  pipx install ytrag  (or tick Simulation mode to test).");
+    renderStages(-1, false);
+    const st = await api("/api/state?since=0");          // reload during a run: pick it back up
+    if (!st.idle) {
+      render(st);
+      if (st.view && st.view.running) { setRunning(true); startPolling(); }
+      else { lastFinished = true; $("zipBtn").disabled = !(st.view && st.view.project_dir); }
+    }
+  } catch (e) {
+    $("offline").classList.add("show");
+    showError("Could not reach the local helper: " + e.message);
+  }
+})();
+</script>
+</body>
+</html>

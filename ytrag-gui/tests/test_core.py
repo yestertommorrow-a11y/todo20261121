@@ -1,0 +1,335 @@
+"""
+Logic tests for ytrag_core: simulated form entries, the ytrag command line, the
+progress tracker, English labels, and full runs through fake_ytrag.py.
+
+    python -m unittest discover -s tests -v
+
+Set YTRAG_TEST_PYTHON to a Python that has ytrag installed to run the full-run tests
+against the REAL ytrag pipeline (only its YouTube calls are faked). Without it, the
+built-in imitation in fake_ytrag.py is used.
+"""
+
+import os
+import shutil
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(HERE))
+import ytrag_core as core  # noqa: E402
+
+PY = os.environ.get("YTRAG_TEST_PYTHON") or sys.executable
+
+
+def form(**over):
+    base = {"url": "https://www.youtube.com/@demo", "lang": "en", "volumes": "4", "override": "0",
+            "marker": "3", "sleep_min": "0", "sleep_max": "0", "outdir": "", "keep_vtt": False,
+            "english_labels": True, "backup": True, "auto_open": False, "simulate": True}
+    base.update(over)
+    return base
+
+
+class TestValidation(unittest.TestCase):
+    """Simulated data entry: what a user might type into each box."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def check(self, ok, **over):
+        over.setdefault("outdir", self.tmp)
+        values, err = core.validate(form(**over))
+        if ok:
+            self.assertIsNone(err, f"{over} -> {err}")
+        else:
+            self.assertIsNotNone(err, f"{over} should be rejected")
+        return values, err
+
+    def test_urls(self):
+        good = ["https://www.youtube.com/@demo", "http://youtube.com/@demo", "https://m.youtube.com/@x",
+                "https://youtu.be/dQw4w9WgXcQ", "https://www.youtube.com/playlist?list=PL123",
+                "  https://www.youtube.com/@demo  ", '"https://www.youtube.com/@demo"']
+        for u in good:
+            self.check(True, url=u)
+        v, _ = self.check(True, url="youtube.com/@demo")      # no scheme: fixed up
+        self.assertEqual(v["url"], "https://youtube.com/@demo")
+        v, _ = self.check(True, url="www.youtube.com/@demo")
+        self.assertEqual(v["url"], "https://www.youtube.com/@demo")
+        for u in ["", "   ", "https://vimeo.com/123", "not a url", "https://www.youtube.com/",
+                  "https://music.youtube.com/@x", "ftp://youtube.com/@x", "https://www.youtube.com/@a b"]:
+            self.check(False, url=u)
+
+    def test_language(self):
+        v, _ = self.check(True, lang="")
+        self.assertEqual(v["lang"], "en", "empty language must default to English")
+        v, _ = self.check(True, lang=" en , es ")
+        self.assertEqual(v["lang"], "en,es")
+        for good in ["en", "en-US", "pt-BR", "en.*", "all"]:
+            self.check(True, lang=good)
+        for bad in ["english please", "en;rm -rf", "e n", ",,", "<script>"]:
+            self.check(False, lang=bad)
+
+    def test_numbers(self):
+        for key in ("volumes", "marker"):
+            for bad in ["", "abc", "0", "-1", "3.5", "1e3", "99999"]:
+                self.check(False, **{key: bad})
+        self.check(True, override="0")
+        self.check(True, override="25")
+        for bad in ["-1", "x", "2.5"]:
+            self.check(False, override=bad)
+        self.check(True, sleep_min="1.5", sleep_max="2")
+        _, err = self.check(False, sleep_min="20", sleep_max="10")
+        self.assertIn("less than the minimum", err)
+        for bad in ["nan", "inf", "-1", "601"]:
+            self.check(False, sleep_min=bad)
+        _, err = self.check(False, volumes="abc")
+        self.assertIn('"abc"', err)
+
+    def test_outdir(self):
+        self.check(False, outdir="")
+        self.check(False, outdir="relative/folder")
+        f = Path(self.tmp) / "file.txt"
+        f.write_text("x")
+        _, err = self.check(False, outdir=str(f))
+        self.assertIn("file", err)
+        v, _ = self.check(True, outdir=str(Path(self.tmp) / "new" / "deeper"))  # created on start
+        self.assertTrue(v["outdir"].endswith("deeper"))
+        v, _ = self.check(True, outdir="~/ytrag-test-out")
+        self.assertFalse(v["outdir"].startswith("~"))
+
+    def test_bools_from_strings(self):
+        v, _ = self.check(True, keep_vtt="true", backup="0", english_labels="on")
+        self.assertEqual((v["keep_vtt"], v["backup"], v["english_labels"]), (True, False, True))
+
+
+class TestCommand(unittest.TestCase):
+    def test_flags_replace_prompts(self):
+        v, _ = core.validate(form(outdir=tempfile.gettempdir(), override="7", keep_vtt=True,
+                                  sleep_min="1.5", sleep_max="3"))
+        cmd = core.build_command(["ytrag"], v)
+        self.assertEqual(cmd[:3], ["ytrag", "all", "https://www.youtube.com/@demo"])
+        joined = " ".join(cmd)
+        for part in ("--lang en", "--target-volumes 4", "--per-volume 7", "--keep-raw",
+                     "--source-marker-frequency 3", "--no-interactive", "--sleep-interval 1.5",
+                     "--max-sleep-interval 3", "--output"):
+            self.assertIn(part, joined)
+        v["override"], v["keep_vtt"] = 0, False
+        joined = " ".join(core.build_command(["ytrag"], v))
+        self.assertNotIn("--per-volume", joined)
+        self.assertIn("--no-keep-raw", joined)
+
+    def test_child_env(self):
+        env = core.child_env("/x/tmp")
+        self.assertEqual((env["TMPDIR"], env["TEMP"], env["TMP"]), ("/x/tmp",) * 3)
+        self.assertEqual(env["PYTHONUNBUFFERED"], "1")
+
+
+class TestTracker(unittest.TestCase):
+    """Feed real ytrag 2.3.0 console lines (captured) into the tracker."""
+    REAL_OUTPUT = """\
+╭─── ytrag ───╮
+│ ytrag v2.3.0                  │
+│ https://www.youtube.com/@demo │
+╰────────╯
+  Channel: Demo Channel
+  Videos: 12
+  Downloading subtitles... ━━━━━━━ 12/12 ETA: 0:00:00
+  Downloaded: 9 subtitle files
+  Download errors: 1
+  Failed video IDs: pTyGJMuHbEL
+
+  Processed: 9 transcripts
+  Target volumes: 4
+  Transcripts per volume: 3
+  Volumes: 3
+
+Done! Output: /out/ytrag-Demo Channel"""
+
+    def make(self, **over):
+        v, _ = core.validate(form(outdir=tempfile.gettempdir(), **over))
+        return core.Tracker(v)
+
+    def test_full_output(self):
+        t = self.make()
+        stages = []
+        for ln in self.REAL_OUTPUT.splitlines():
+            t.parse_line(ln)
+            stages.append(t.stage)
+        self.assertEqual(stages, sorted(stages), "stages must only move forward")
+        self.assertEqual((t.channel, t.total, t.checked, t.processed), ("Demo Channel", 12, 12, 9))
+        self.assertEqual((t.errors, t.failed_ids), (1, ["pTyGJMuHbEL"]))
+        self.assertEqual((t.volumes_written, t.volumes_expected, t.per_volume), (3, 3, 3))
+        self.assertEqual(t.no_transcript(), 2)  # 12 checked - 9 saved - 1 failed
+        self.assertTrue(t.done_line)
+        self.assertEqual(t.project_dir, "/out/ytrag-Demo Channel")
+
+    def test_live_scan_progress(self):
+        t = self.make()
+        t.parse_line("  Channel: Demo Channel")
+        t.parse_line("  Videos: 10")
+        arc = "/o/ytrag-Demo Channel/.ytrag_archive"
+        t.baseline = {arc: 5}                          # 5 videos from an earlier run
+        scan = {"archive": {arc: 9}, "vtt_videos": 3, "vtt_files": 4, "clean_md": 0, "volumes": 0,
+                "count": 0, "bytes": 0}
+        t.apply_scan(scan)
+        v = t.view(True)
+        self.assertEqual((v["checked"], v["transcripts"], v["stage"]), (4, 3, 1))
+        self.assertAlmostEqual(v["stage_pct"], 40.0)
+        self.assertTrue(3 < v["overall_pct"] < 88)
+
+    def test_errors_and_prompts(self):
+        t = self.make()
+        t.parse_line("Error: Could not fetch info: HTTP Error 404: Not Found")
+        t.parse_line("Traceback (most recent call last):")   # v2 skipped this (it ends with ':')
+        t.parse_line('  File "x.py", line 1, in <module>')
+        t.parse_line("ValueError: Invalid YouTube URL: abc")
+        t.parse_line("  YouTube rate-limited this session. Failed videos were not added")
+        t.parse_line("No such option: --target-volumes")
+        levels = [i[1] for i in t.issues]
+        msgs = " | ".join(i[2] for i in t.issues)
+        self.assertEqual(levels.count("error"), 3)
+        self.assertIn("ValueError: Invalid YouTube URL", msgs)
+        self.assertIn("pipx upgrade ytrag", msgs)
+        self.assertTrue(t.rate_limited)
+        t.parse_line("Error: Could not fetch info: HTTP Error 404: Not Found")  # duplicate
+        self.assertEqual(len(t.issues), 4 + 0)
+
+    def test_no_new(self):
+        t = self.make()
+        for ln in ["  Channel: X", "  Videos: 3", "Downloading subtitles... 3/3", "", "No new transcripts to process."]:
+            t.parse_line(ln)
+        self.assertTrue(t.no_new)
+        self.assertEqual(t.issues[-1][1], "info")
+
+
+class TestEnglish(unittest.TestCase):
+    SPANISH = ("=== COLECCIÓN: Chan ===\n=== VOLUMEN: 2 de 5 ===\n=== CONTENIDO: Transcripciones 4 a 6 ===\n\n"
+               "## 2026-01-01 · T\n**Idioma:** EN\n**Canal:** Chan\n**Fecha:** Sin fecha\n**Video:** T\n"
+               "**Archivo fuente:** a.en.vtt\n---\n\n[Fuente: 2026-01-01 · T]\nhola [Fuente: x] Fecha\n"
+               "\n---\n[FIN DE TRANSCRIPCION]\n---\n\n=== ÍNDICE DE ESTE VOLUMEN ===\n")
+
+    def test_rewrite(self):
+        out = core.english_text(self.SPANISH)
+        for en in ("=== COLLECTION: Chan ===", "=== VOLUME: 2 of 5 ===", "=== CONTENTS: Transcripts 4 to 6 ===",
+                   "**Language:** EN", "**Channel:** Chan", "**Date:** No date", "**Source file:** a.en.vtt",
+                   "[Source: 2026-01-01", "[END OF TRANSCRIPT]", "=== INDEX OF THIS VOLUME ==="):
+            self.assertIn(en, out)
+        self.assertIn("hola [Fuente: x] Fecha", out, "transcript text itself must not be touched")
+        self.assertEqual(core.english_text(out), out, "must be safe to run twice")
+
+
+class FullRunBase(unittest.TestCase):
+    def setUp(self):
+        self.out = tempfile.mkdtemp()
+        os.environ.update({"YTRAG_FAKE_DELAY": "0.08", "YTRAG_FAKE_VIDEOS": "12"})
+        os.environ.pop("YTRAG_FAKE_FAIL", None)
+        core.SCAN_INTERVAL = 0.3   # scan the folder often so short fake runs show live progress
+
+    def tearDown(self):
+        shutil.rmtree(self.out, ignore_errors=True)
+
+    def run_session(self, cancel_after=None, **over):
+        v, err = core.validate(form(outdir=self.out, **over))
+        self.assertIsNone(err)
+        s = core.RunSession(v, [PY, str(core.FAKE_YTRAG)])
+        s.start()
+        t0 = time.time()
+        seen_checked = []
+        while not s.finished:
+            vw = s.poll()["view"]
+            seen_checked.append(vw["checked"])
+            if cancel_after and time.time() - t0 > cancel_after and s.running:
+                s.cancel()
+                cancel_after = None
+            self.assertLess(time.time() - t0, 60, "run took too long")
+            time.sleep(0.05)
+        return s, s.poll(), seen_checked
+
+
+class TestFullRuns(FullRunBase):
+    def test_success(self):
+        s, data, seen = self.run_session()
+        v = data["view"]
+        self.assertEqual(v["outcome"], "COMPLETED")
+        self.assertEqual((v["total"], v["transcripts"], v["failed"], v["no_transcript"]), (12, 9, 1, 2))
+        self.assertEqual((v["volumes_written"], v["volumes_expected"]), (3, 3))
+        self.assertEqual(seen, sorted(seen), "checked counter must never go backwards")
+        self.assertTrue(any(0 < c < 12 for c in seen), "live progress should be visible during download")
+        proj = Path(self.out) / "ytrag-Demo Channel"
+        vols = sorted((proj / "rag-volumes").glob("*.txt"))
+        self.assertEqual(len(vols), 3)
+        text = vols[0].read_text(encoding="utf-8")
+        self.assertIn("=== COLLECTION: Demo Channel ===", text)
+        self.assertNotIn("FIN DE TRANSCRIPCION", text)
+        self.assertTrue((proj / core.REPORT_NAME).is_file())
+        self.assertFalse((Path(self.out) / core.TMP_DIR_NAME).exists(), "temp folder must be removed")
+        self.assertIn("RUN SUMMARY - COMPLETED", "\n".join(x[2] for x in data["log"]))
+
+    def test_spanish_kept_when_unticked(self):
+        _s, _d, _ = self.run_session(english_labels=False)
+        vol = next((Path(self.out) / "ytrag-Demo Channel" / "rag-volumes").glob("*.txt"))
+        self.assertIn("FIN DE TRANSCRIPCION", vol.read_text(encoding="utf-8"))
+
+    def test_keep_raw(self):
+        self.run_session(keep_vtt=True)
+        raw = list((Path(self.out) / "ytrag-Demo Channel" / "raw-subtitles").glob("*.vtt"))
+        self.assertEqual(len(raw), 9)
+
+    def test_cancel_keeps_partial_subtitles(self):
+        os.environ["YTRAG_FAKE_DELAY"] = "0.3"
+        s, data, _ = self.run_session(cancel_after=1.6)
+        v = data["view"]
+        self.assertEqual(v["outcome"], "CANCELLED")
+        partial = list(Path(self.out).glob("ytrag-partial-subtitles-*"))
+        self.assertEqual(len(partial), 1, "subtitles downloaded before cancel must be saved")
+        self.assertGreater(len(list(partial[0].glob("*.vtt"))), 0)
+        self.assertTrue(any("ytrag rebuild" in i[2] for i in data["issues"]))
+        self.assertEqual(v["eta"], "", "no time-left estimate once the run has stopped")
+        self.assertFalse((Path(self.out) / core.TMP_DIR_NAME).exists())
+
+    def test_cancel_immediately(self):
+        v, _ = core.validate(form(outdir=self.out))
+        s = core.RunSession(v, [PY, str(core.FAKE_YTRAG)])
+        s.start()
+        s.cancel()
+        t0 = time.time()
+        while not s.finished and time.time() - t0 < 30:
+            time.sleep(0.05)
+        self.assertTrue(s.finished)
+        self.assertEqual(s.poll()["view"]["outcome"], "CANCELLED")
+
+    def test_connection_failure(self):
+        os.environ["YTRAG_FAKE_FAIL"] = "info"
+        _s, data, _ = self.run_session()
+        v = data["view"]
+        self.assertTrue(v["outcome"].startswith("FAILED"), v["outcome"])
+        self.assertTrue(any("Could not fetch info" in i[2] for i in data["issues"]))
+
+    def test_missing_program(self):
+        v, _ = core.validate(form(outdir=self.out))
+        s = core.RunSession(v, [str(Path(self.out) / "no-such-ytrag")])
+        s.start()
+        while not s.finished:
+            time.sleep(0.05)
+        d = s.poll()
+        self.assertEqual(d["view"]["outcome"], "FAILED")
+        self.assertTrue(any("pipx install ytrag" in i[2] for i in d["issues"]))
+
+    def test_rerun_backs_up_and_reports_nothing_new(self):
+        self.run_session()
+        s, data, _ = self.run_session()          # everything is in the archive now
+        v = data["view"]
+        self.assertEqual(v["outcome"], "NOTHING NEW")
+        backups = list((Path(self.out) / "ytrag-Demo Channel" / core.BACKUP_DIR_NAME).glob("*/rag-volumes/*.txt"))
+        self.assertEqual(len(backups), 3, "old volumes must be backed up before a re-run")
+        self.assertEqual(v["checked"], 0)
+        self.assertEqual(v["no_transcript"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
