@@ -326,6 +326,16 @@ def scan_folder(out_dir, since=0.0):
     return data
 
 
+def path_key(p):
+    """One spelling per folder, so different spellings compare equal (Windows short names
+    like RUNNER~1, drive-letter case, links)."""
+    try:
+        p = Path(p).resolve()
+    except OSError:
+        p = Path(p).absolute()
+    return os.path.normcase(str(p))
+
+
 def backup_existing(out_dir, keep=5):
     """Copy existing volumes / clean transcripts before ytrag deletes them on a re-run.
     Returns {project folder: backup folder}. Only the newest `keep` backups are kept."""
@@ -341,7 +351,7 @@ def backup_existing(out_dir, keep=5):
             if src.is_dir() and any(src.iterdir()):
                 dst = proj / BACKUP_DIR_NAME / stamp / sub
                 shutil.copytree(src, dst, dirs_exist_ok=True)
-                made[str(proj)] = str(dst.parent)
+                made[path_key(proj)] = str(dst.parent)
         root = proj / BACKUP_DIR_NAME
         if root.is_dir():
             old = sorted(d for d in root.iterdir() if d.is_dir())
@@ -1005,10 +1015,10 @@ class RunSession:
         else:
             shutil.rmtree(self.tmp_dir, ignore_errors=True)
 
-        if proj and self.v["merge"] and self.backups.get(str(proj)):
+        if proj and self.v["merge"] and self.backups.get(path_key(proj)):
             with self.lock:
                 t.status = "Merging with earlier runs..."
-            res = merge_library(proj, self.backups[str(proj)], self.start_ts, self.v["volumes"],
+            res = merge_library(proj, self.backups[path_key(proj)], self.start_ts, self.v["volumes"],
                                 self.v["override"], t.channel)
             if res:
                 self._log(f"Merged: {res['new']} new + {res['restored']} earlier transcripts = "

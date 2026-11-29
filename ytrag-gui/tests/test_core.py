@@ -383,6 +383,25 @@ class TestMergeUpdates(FullRunBase):
         _p, _v, texts = self.library(self.out)
         self.assertEqual(sum(t.count("\n## ") + t.startswith("## ") for t in texts.values()), 2)
 
+    def test_merge_when_folder_is_spelled_differently(self):
+        """Windows can name one folder several ways (C:\\Users\\RUNNER~1 vs C:\\Users\\runneradmin,
+        c: vs C:). A link gives the same situation on any system."""
+        real = self.out
+        alias = real + "-link"
+        try:
+            os.symlink(real, alias, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("can't create a link here")
+        try:
+            self.out = alias
+            self.run_session()
+            os.environ["YTRAG_FAKE_VIDEOS"] = "15"
+            _s, data, _ = self.run_session()
+            self.assertEqual(data["view"]["library"], 11)
+        finally:
+            self.out = real
+            os.remove(alias) if os.path.islink(alias) else None
+
     def test_merge_needs_backup(self):
         v, _ = core.validate(form(outdir=self.out, merge=True, backup=False))
         self.assertTrue(v["backup"], "merging turns the backup on")
