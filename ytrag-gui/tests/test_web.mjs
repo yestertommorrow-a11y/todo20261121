@@ -84,6 +84,7 @@ try {
   console.log("\n# Folder browser");
   await page.click("#browseBtn");
   await page.waitForSelector("#dirDlg[open]");
+  await page.waitForFunction(() => document.getElementById("dlgPath").value !== "");  // first listing loaded
   await page.fill("#dlgPath", path.join(home, "Downloads"));
   await page.click("#dlgGo");
   await page.getByRole("button", { name: /My Transcripts/ }).click();
