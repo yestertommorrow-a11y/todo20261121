@@ -67,7 +67,7 @@ class YtragGUI:
         self._load_settings(simulate)
         self._render_stages(-1)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
-        self.root.after(POLL_MS, self._poll)
+        self._poll_id = self.root.after(POLL_MS, self._poll)
 
     # ================================================================ UI
     def _build_ui(self):
@@ -484,7 +484,13 @@ class YtragGUI:
                 self._set_inputs(True)
                 if data["view"].get("outcome") != "COMPLETED":
                     self.root.bell()
-        self.root.after(POLL_MS, self._poll)
+        self._poll_id = self.root.after(POLL_MS, self._poll)
+
+    def stop_polling(self):
+        """Stop the update timer so it doesn't fire after the window is gone."""
+        if self._poll_id:
+            self.root.after_cancel(self._poll_id)
+            self._poll_id = None
 
     # ================================================================ check ytrag
     def _check_ytrag(self):
@@ -524,6 +530,7 @@ class YtragGUI:
                 self.root.update()
                 time.sleep(0.05)
         core.save_settings(self._form())
+        self.stop_polling()
         self.root.destroy()
 
 

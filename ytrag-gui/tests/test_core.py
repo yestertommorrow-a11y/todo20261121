@@ -245,7 +245,9 @@ class FullRunBase(unittest.TestCase):
         while not s.finished:
             vw = s.poll()["view"]
             seen_checked.append(vw["checked"])
-            if cancel_after and time.time() - t0 > cancel_after and s.running:
+            ready = cancel_after(vw) if callable(cancel_after) else (
+                cancel_after and time.time() - t0 > cancel_after)
+            if ready and s.running:
                 s.cancel()
                 cancel_after = None
             self.assertLess(time.time() - t0, 60, "run took too long")
@@ -284,7 +286,8 @@ class TestFullRuns(FullRunBase):
 
     def test_cancel_keeps_partial_subtitles(self):
         os.environ["YTRAG_FAKE_DELAY"] = "0.3"
-        s, data, _ = self.run_session(cancel_after=1.6)
+        # cancel once a few subtitles are on disk (start-up takes longer on Windows)
+        s, data, _ = self.run_session(cancel_after=lambda vw: vw.get("transcripts", 0) >= 2)
         v = data["view"]
         self.assertEqual(v["outcome"], "CANCELLED")
         partial = list(Path(self.out).glob("ytrag-partial-subtitles-*"))

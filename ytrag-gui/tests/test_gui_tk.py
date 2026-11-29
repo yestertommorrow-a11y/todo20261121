@@ -50,6 +50,7 @@ class TkAppTest(unittest.TestCase):
         if self.app.session and self.app.session.running:
             self.app.session.cancel()
             self.wait_finished()
+        self.app.stop_polling()
         self.root.destroy()
         shutil.rmtree(self.out, ignore_errors=True)
 
