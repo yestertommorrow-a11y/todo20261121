@@ -76,6 +76,8 @@ DEFAULTS = {
     "english_labels": True,
     "backup": True,
     "merge": True,
+    "notebooklm": True,
+    "nlm_words": "480000",
     "auto_open": False,
     "simulate": False,
 }
@@ -165,7 +167,8 @@ def validate(raw):
     lang = ",".join(langs)
 
     def num(key, label, lo, hi, kind=int):
-        text = str(raw.get(key, "")).strip()
+        # a field that wasn't sent at all (older form or settings file) uses its default
+        text = str(raw[key] if key in raw else DEFAULTS[key]).strip()
         try:
             val = kind(text)
         except ValueError:
@@ -184,6 +187,7 @@ def validate(raw):
         ("marker", "Source marker interval", 1, 1000, int),
         ("sleep_min", "Minimum wait between videos", 0, 600, float),
         ("sleep_max", "Maximum wait between videos", 0, 600, float),
+        ("nlm_words", "Words per NotebookLM file", 1000, NLM_MAX_WORDS, int),
     ):
         val, err = num(key, label, lo, hi, kind)
         if err:
@@ -202,7 +206,7 @@ def validate(raw):
         return None, "The output path points to a file, not a folder."
     out["outdir"] = str(path)
 
-    for key in ("keep_vtt", "english_labels", "backup", "merge", "auto_open", "simulate"):
+    for key in ("keep_vtt", "english_labels", "backup", "merge", "notebooklm", "auto_open", "simulate"):
         val = raw.get(key, DEFAULTS[key])
         out[key] = val if isinstance(val, bool) else str(val).lower() in ("1", "true", "yes", "on")
     if out["merge"]:
@@ -535,6 +539,164 @@ def english_labels(project_dir):
     return changed
 
 
+# ============================================================================ NotebookLM file
+# NotebookLM (Gemini Notebook) accepts sources of up to 500,000 words and 200 MB each
+# (support.google.com/notebooklm/answer/16269187). The default stays a little below the
+# word limit because NotebookLM may count words slightly differently.
+NLM_MAX_WORDS = 500_000
+NLM_MAX_BYTES = 200 * 1024 * 1024
+NLM_DIR_NAME = "notebooklm"
+NLM_SEPARATOR = "\n\n---\n[END OF TRANSCRIPT]\n---\n\n"
+RE_LABEL = re.compile(r"^## (.+?)\s*$", re.M)
+
+
+def find_projects(folder):
+    """ytrag-<Channel> folders: the folder itself, or the ones directly inside it."""
+    folder = Path(folder)
+    if not folder.is_dir():
+        return []
+    if _is_project(folder):
+        return [folder]
+    return sorted(p for p in folder.iterdir() if p.is_dir() and _is_project(p))
+
+
+def _is_project(p):
+    return ((p / "clean-transcripts").is_dir() or (p / "rag-volumes").is_dir()
+            or (p / "manifest.json").is_file() or any(p.glob("*_Vol*.txt")))
+
+
+def _library_transcripts(proj):
+    """[(sort key, label, text)], one per video. Uses clean-transcripts (one file per video);
+    falls back to splitting the volume files when there are none."""
+    proj = Path(proj)
+    items = []
+    for f in sorted((proj / "clean-transcripts").glob("*.md")):
+        try:
+            text = f.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeDecodeError):
+            continue
+        if text:
+            m = RE_LABEL.search(text)
+            items.append((_transcript_base(f, text), m.group(1) if m else f.stem, text))
+    if items:
+        return sorted(items, key=lambda x: x[0])
+    vols = sorted(proj.glob("rag-volumes/*_Vol*.txt")) or sorted(proj.glob("*_Vol*.txt"))
+    for v in vols:
+        try:
+            text = v.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        text = re.split(r"\n={60}\n=== (?:ÍNDICE DE ESTE VOLUMEN|INDEX OF THIS VOLUME) ===", text)[0]
+        for block in re.split(r"\n*---\n\[(?:FIN DE TRANSCRIPCION|END OF TRANSCRIPT)\]\n---\n*", text):
+            start = block.find("\n## ") + 1 if not block.startswith("## ") else 0
+            block = block[start:].strip() if "## " in block else ""
+            if block:
+                m = RE_LABEL.search(block)
+                label = m.group(1) if m else f"{v.stem} part {len(items) + 1}"
+                items.append((f"{v.name}:{len(items):06d}", label, block))
+    return items
+
+
+def _split_long(label, text, max_words):
+    """A single transcript longer than one file: cut it at paragraph breaks."""
+    parts, cur, n = [], [], 0
+    for para in text.split("\n\n"):
+        w = len(para.split())
+        if cur and n + w > max_words:
+            parts.append("\n\n".join(cur))
+            cur, n = [], 0
+        cur.append(para)
+        n += w
+    if cur:
+        parts.append("\n\n".join(cur))
+    total = len(parts)
+    return [(f"{label} (part {i + 1} of {total})", p if i == 0 else f"## {label} (continued, part {i + 1} "
+             f"of {total})\n\n{p}") for i, p in enumerate(parts)]
+
+
+def make_notebooklm(project_dir, max_words=480_000, english=True):
+    """Combine a channel's transcripts into as few files as NotebookLM allows (one if it fits).
+    Writes <project>/notebooklm/<Channel>_NotebookLM[_partNNofMM].txt and returns the details."""
+    proj = Path(project_dir)
+    max_words = max(1000, min(int(max_words), NLM_MAX_WORDS))
+    items = _library_transcripts(proj)
+    channel = _channel_name(proj)
+    out_dir = proj / NLM_DIR_NAME
+    if not items:
+        return {"project": str(proj), "channel": channel, "transcripts": 0, "files": [], "words": 0}
+
+    blocks = []  # (label, text, words)
+    for _key, label, text in items:
+        if english:
+            text = english_text(text)
+        w = len(text.split())
+        if w > max_words - 2000:
+            for lab, part in _split_long(label, text, max_words - 2000):
+                blocks.append((lab, part, len(part.split())))
+        else:
+            blocks.append((label, text, w))
+
+    def header(batch, part, total):
+        first, last = batch[0][0], batch[-1][0]
+        lines = [f"=== {channel}: YouTube transcript library ===",
+                 f"=== {len(batch)} transcripts" + (f" | part {part} of {total}" if total > 1 else "") + " ===",
+                 f"=== From: {first} ===", f"=== To:   {last} ===", "", "Contents:"]
+        lines += [f"{i}. {lab}" for i, (lab, _t, _w) in enumerate(batch, 1)]
+        return "\n".join(lines) + "\n\n" + "=" * 60 + "\n\n"
+
+    # Fill each file in date order with running totals; never split a transcript between files.
+    # Per transcript: its words, its line in the contents list, and the separator (5 words).
+    sep_words, sep_bytes = len(NLM_SEPARATOR.split()), len(NLM_SEPARATOR.encode("utf-8"))
+    fixed_words, fixed_bytes = 60, 1000          # header lines (generous)
+    files, cur, words, size = [], [], fixed_words, fixed_bytes
+    for b in blocks:
+        label, text, w = b
+        add_w = w + sep_words + len(label.split()) + 1
+        add_b = len(text.encode("utf-8")) + sep_bytes + len(label.encode("utf-8")) + 12
+        if cur and (words + add_w > max_words or size + add_b > NLM_MAX_BYTES - 1024 * 1024):
+            files.append(cur)
+            cur, words, size = [], fixed_words, fixed_bytes
+        cur.append(b)
+        words += add_w
+        size += add_b
+    if cur:
+        files.append(cur)
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for old in out_dir.glob("*_NotebookLM*.txt"):
+        old.unlink()
+    safe = sanitize_name(channel)
+    written = []
+    for i, batch in enumerate(files, 1):
+        name = f"{safe}_NotebookLM.txt" if len(files) == 1 else f"{safe}_NotebookLM_part{i:02d}of{len(files):02d}.txt"
+        text = header(batch, i, len(files)) + NLM_SEPARATOR.join(t for _l, t, _w in batch) + "\n"
+        path = out_dir / name
+        path.write_text(text, encoding="utf-8")
+        written.append({"path": str(path), "name": name, "transcripts": len(batch),
+                        "words": len(text.split()), "bytes": len(text.encode("utf-8"))})
+    return {"project": str(proj), "channel": channel, "transcripts": len(items), "files": written,
+            "words": sum(f["words"] for f in written), "folder": str(out_dir)}
+
+
+def sanitize_name(name):
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
+    return name[:120] or "channel"
+
+
+def describe_notebooklm(res):
+    """Human-readable lines for a make_notebooklm() result."""
+    if not res["files"]:
+        return [f"{res['channel']}: no transcripts found, so no NotebookLM file was made."]
+    n = len(res["files"])
+    lines = [f"{res['channel']}: {res['transcripts']} transcripts, {res['words']:,} words -> "
+             + ("1 NotebookLM file" if n == 1 else f"{n} NotebookLM files (over the word limit for one)")]
+    for f in res["files"]:
+        lines.append(f"  - {f['name']}  ({f['transcripts']} transcripts, {f['words']:,} words, "
+                     f"{fmt_size(f['bytes'])})")
+    lines.append(f"  Folder: {res['folder']}")
+    return lines
+
+
 def make_zip(folder, zip_path):
     folder = Path(folder)
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -794,6 +956,7 @@ class Tracker:
             "checked": self.checked,
             "transcripts": self.transcripts(),
             "library": self.library_total if self.library_total is not None else self.transcripts(),
+            "notebooklm": [f["name"] for f in getattr(self, "notebooklm", {}).get("files", [])],
             "no_transcript": self.no_transcript(),
             "failed": self.errors,
             "volumes_written": self.volumes_written,
@@ -1067,6 +1230,17 @@ class RunSession:
             if n:
                 self._log(f"English labels written in {n} file(s).", "info")
 
+        if proj and self.v.get("notebooklm"):
+            try:
+                res = make_notebooklm(proj, self.v.get("nlm_words", 480_000), self.v["english_labels"])
+                if res["files"]:
+                    with self.lock:
+                        t.notebooklm = res
+                    for ln in describe_notebooklm(res):
+                        self._log(ln, "info")
+            except Exception as e:
+                self._log(f"(Could not make the NotebookLM file: {type(e).__name__}: {e})", "info")
+
         self.summary = self._build_summary(outcome, proj)
         target = proj or self.out_dir
         report = Path(target) / REPORT_NAME
@@ -1112,6 +1286,11 @@ class RunSession:
                      f"{merged['restored']} from earlier runs)")
         vol = (f"{t.volumes_written}" + (f" of {t.volumes_expected}" if t.volumes_expected else ""))
         L.append(f"Volume files         : {vol}")
+        nlm = getattr(t, "notebooklm", None)
+        if nlm and nlm["files"]:
+            n = len(nlm["files"])
+            L.append(f"NotebookLM file(s)   : {n}  ({nlm['words']:,} words, in {NLM_DIR_NAME}"
+                     f"{os.sep})" + ("" if n == 1 else "  - split: over the word limit for one file"))
         L.append(f"Language / labels    : {self.v['lang']} / "
                  f"{'English' if self.v['english_labels'] else 'Spanish (ytrag default)'}")
         L.append(f"Files written        : {scan['count']}  ({fmt_size(scan['bytes'])})")

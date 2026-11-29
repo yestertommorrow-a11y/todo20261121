@@ -55,6 +55,10 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .alert.show { display: block; }
 .alert.err { background: color-mix(in srgb, var(--err) 12%, transparent); color: var(--err); }
 .alert.warn { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
+.alert.ok { background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--ink); }
+.alert.ok b { color: var(--ok); }
+.alert.ok ul { margin: 6px 0 0; padding-left: 20px; }
+.alert.ok a { color: var(--accent); overflow-wrap: anywhere; }
 .badge { font-size: 12px; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
 .badge.sim { color: var(--warn); border-color: var(--warn); }
 .stages { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 10px; font-size: 14px; }
@@ -144,12 +148,15 @@ code { font: 13px ui-monospace, Consolas, monospace; background: var(--code); pa
         <div><label for="sleep_min">Wait between videos, min (seconds)</label><input type="number" id="sleep_min" name="sleep_min" min="0" step="any">
           <div class="hint">Lower is faster, but YouTube may rate-limit</div></div>
         <div><label for="sleep_max">Wait between videos, max (seconds)</label><input type="number" id="sleep_max" name="sleep_max" min="0" step="any"></div>
+        <div><label for="nlm_words">Words per NotebookLM file</label><input type="number" id="nlm_words" name="nlm_words" min="1000" max="500000" step="1000">
+          <div class="hint">NotebookLM's limit is 500,000. Split only if over</div></div>
       </div>
       <div class="checks">
         <label><input type="checkbox" id="keep_vtt" name="keep_vtt"> Keep raw VTT files</label>
         <label><input type="checkbox" id="english_labels" name="english_labels"> English labels in output files</label>
         <label><input type="checkbox" id="backup" name="backup"> Back up previous volumes before re-running</label>
         <label><input type="checkbox" id="merge" name="merge"> Merge new videos into the existing library</label>
+        <label><input type="checkbox" id="notebooklm" name="notebooklm"> Make a NotebookLM file after each run</label>
         <label><input type="checkbox" id="auto_open" name="auto_open"> Open output folder when finished</label>
         <label><input type="checkbox" id="simulate" name="simulate"> Simulation mode (offline test)</label>
       </div>
@@ -170,11 +177,13 @@ code { font: 13px ui-monospace, Consolas, monospace; background: var(--code); pa
       <button type="button" class="danger" id="cancelBtn" disabled>&#9632; Cancel</button>
       <button type="button" id="openBtn">Open output folder</button>
       <button type="button" id="zipBtn" disabled>Download ZIP</button>
+      <button type="button" id="nlmBtn" title="Combine the output folder above into NotebookLM-sized file(s)">Make NotebookLM file</button>
       <button type="button" id="saveLogBtn">Save log</button>
       <button type="button" id="checkBtn">Check ytrag</button>
     </div>
     <div id="formError" class="alert err" role="alert"></div>
     <div id="notice" class="alert warn" role="status"></div>
+    <div id="nlmResult" class="alert ok" role="status"></div>
   </form>
 
   <section class="card" aria-live="polite">
@@ -231,8 +240,8 @@ code { font: 13px ui-monospace, Consolas, monospace; background: var(--code); pa
 "use strict";
 const TOKEN = "__YTRAG_TOKEN__";
 const $ = (id) => document.getElementById(id);
-const FIELDS = ["url", "lang", "volumes", "override", "marker", "sleep_min", "sleep_max", "outdir"];
-const CHECKS = ["keep_vtt", "english_labels", "backup", "merge", "auto_open", "simulate"];
+const FIELDS = ["url", "lang", "volumes", "override", "marker", "sleep_min", "sleep_max", "nlm_words", "outdir"];
+const CHECKS = ["keep_vtt", "english_labels", "backup", "merge", "notebooklm", "auto_open", "simulate"];
 let STAGES = ["Listing videos", "Downloading subtitles", "Cleaning transcripts", "Writing volumes"];
 let seq = 0, polling = null, running = false, lastFinished = false, logLines = [];
 
@@ -266,7 +275,8 @@ function showError(msg) {
   if (!msg) return;
   const m = msg.toLowerCase();
   const map = { url: ["url", "youtube link"], lang: ["language"], volumes: ["target rag"], override: ["per volume"],
-    marker: ["marker"], sleep_max: ["maximum wait"], sleep_min: ["minimum wait"], outdir: ["folder", "path"] };
+    marker: ["marker"], sleep_max: ["maximum wait"], sleep_min: ["minimum wait"], nlm_words: ["notebooklm"],
+    outdir: ["folder", "path"] };
   for (const [k, words] of Object.entries(map)) {
     if (words.some((w) => m.includes(w))) { $(k).classList.add("bad"); $(k).focus(); break; }
   }
@@ -278,6 +288,7 @@ function setRunning(on) {
   $("startBtn").disabled = on;
   $("cancelBtn").disabled = !on;
   $("checkBtn").disabled = on;
+  $("nlmBtn").disabled = on;
   document.querySelectorAll("#form input, #browseBtn").forEach((el) => (el.disabled = on));
 }
 
@@ -386,6 +397,10 @@ function render(data) {
     $("zipBtn").disabled = !v.project_dir;
     showSummary();
     if (v.outcome !== "COMPLETED") notice(`Run ended: ${v.outcome}. See the Issues tab for details.`);
+    if (v.notebooklm && v.notebooklm.length && v.project_dir) {
+      const base = v.project_dir.slice((data.out_dir || "").length).replace(/^[\\/]/, "");
+      showNlm([{ channel: v.channel, files: v.notebooklm.map((n) => ({ name: n, rel: `${base}/notebooklm/${n}` })) }]);
+    }
   }
 }
 function showSummary() {
@@ -440,6 +455,44 @@ $("saveLogBtn").addEventListener("click", () => {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 });
+// ---------------------------------------------------------------- NotebookLM file
+function showNlm(results) {
+  const box = $("nlmResult");
+  box.innerHTML = "";
+  for (const r of results) {
+    const p = document.createElement("div");
+    const b = document.createElement("b");
+    b.textContent = r.error ? r.error : (r.files.length === 1 ? `NotebookLM file ready: ${r.channel}`
+      : r.files.length ? `${r.channel}: ${r.files.length} NotebookLM files (over the word limit for one)` : `${r.channel}: no transcripts found`);
+    p.appendChild(b);
+    if (r.words) p.append(` \u2013 ${r.transcripts} transcripts, ${r.words.toLocaleString("en-US")} words`);
+    const ul = document.createElement("ul");
+    for (const f of r.files || []) {
+      const li = document.createElement("li");
+      const a = document.createElement("a");
+      a.textContent = f.name;
+      if (f.rel) a.href = `/api/download?token=${encodeURIComponent(TOKEN)}&path=${encodeURIComponent(f.rel)}`;
+      li.appendChild(a);
+      if (f.words) li.append(` (${f.words.toLocaleString("en-US")} words, ${f.size})`);
+      ul.appendChild(li);
+    }
+    if (ul.childElementCount) p.appendChild(ul);
+    if (r.folder) { const f = document.createElement("div"); f.className = "hint"; f.textContent = "Saved in " + r.folder; p.appendChild(f); }
+    box.appendChild(p);
+  }
+  box.classList.add("show");
+}
+$("nlmBtn").addEventListener("click", async () => {
+  showError(""); $("nlmBtn").disabled = true;
+  try {
+    const r = await post("/api/notebooklm", { path: $("outdir").value, nlm_words: $("nlm_words").value,
+                                              english_labels: $("english_labels").checked });
+    showNlm(r.results);
+    appendLog(r.lines.map((t) => [0, "summary", t]));
+  } catch (e) { showError(e.message); }
+  $("nlmBtn").disabled = running;
+});
+
 $("checkBtn").addEventListener("click", async () => {
   $("checkBtn").disabled = true;
   selectTab("paneLog");

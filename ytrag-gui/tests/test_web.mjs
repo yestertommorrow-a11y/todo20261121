@@ -129,6 +129,30 @@ try {
   await page.getByRole("tab", { name: "Summary" }).click();
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, "web_done.png"), fullPage: true });
 
+  console.log("\n# NotebookLM file");
+  const pageToken = await page.evaluate(() => TOKEN);
+  const TOKEN_FROM_PAGE = () => pageToken;
+  check(/NotebookLM file ready/.test(await t("nlmResult")), "run reports the NotebookLM file");
+  const [nlmDl] = await Promise.all([page.waitForEvent("download"), page.click("#nlmResult a")]);
+  const nlmPath = path.join(out2, "nlm.txt");
+  await nlmDl.saveAs(nlmPath);
+  const nlmText = fs.readFileSync(nlmPath, "utf8");
+  check(nlmDl.suggestedFilename() === "Demo Channel_NotebookLM.txt", "NotebookLM file downloads: " + nlmDl.suggestedFilename());
+  const again = await page.request.get(url + "api/state?since=0", { headers: { "X-Ytrag-Token": TOKEN_FROM_PAGE() }, timeout: 5000 });
+  check(again.status() === 200, "helper still answers after a download");
+  check(nlmText.includes("=== Demo Channel: YouTube transcript library ===") && (nlmText.match(/\n## /g) || []).length === 9,
+        "it holds all 9 transcripts");
+  fs.rmSync(path.join(out1, "ytrag-Demo Channel", "notebooklm"), { recursive: true });
+  await page.fill("#nlm_words", "999");
+  await page.click("#nlmBtn");
+  await page.waitForSelector("#formError.show");
+  check(/between 1000/.test(await t("formError")), "too small a word limit is refused");
+  await page.fill("#nlm_words", "480000");
+  await page.click("#nlmBtn");
+  await page.waitForFunction(() => /NotebookLM file ready/.test(document.getElementById("nlmResult").textContent));
+  check(fs.existsSync(path.join(out1, "ytrag-Demo Channel", "notebooklm", "Demo Channel_NotebookLM.txt")),
+        "the button makes it again for an existing folder");
+
   const [dl] = await Promise.all([page.waitForEvent("download"), page.click("#zipBtn")]);
   const zipPath = path.join(out2, "x.zip");
   await dl.saveAs(zipPath);

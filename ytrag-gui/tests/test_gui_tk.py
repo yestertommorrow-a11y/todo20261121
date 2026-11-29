@@ -40,7 +40,8 @@ class TkAppTest(unittest.TestCase):
         core.SCAN_INTERVAL = 0.3
         self.errors = []
         messagebox.showerror = lambda title, msg, **kw: self.errors.append(msg)
-        messagebox.showinfo = lambda *a, **kw: None
+        self.infos = []
+        messagebox.showinfo = lambda title, msg="", **kw: self.infos.append(msg)
         self.out = tempfile.mkdtemp()
         self.root = tk.Tk()
         self.app = gui.YtragGUI(self.root, simulate=True)
@@ -178,6 +179,22 @@ class TkAppTest(unittest.TestCase):
         self.assertEqual(str(self.app.url_entry.cget("state")), "normal")
         saved = core.load_settings()
         self.assertEqual((saved["volumes"], saved["outdir"]), ("4", self.out), "settings remembered")
+
+    def test_notebooklm_file(self):
+        self.good_form()
+        self.app.start_btn.invoke()
+        self.wait_finished()
+        nlm = Path(self.out) / "ytrag-Demo Channel" / "notebooklm" / "Demo Channel_NotebookLM.txt"
+        self.assertTrue(nlm.is_file(), "made automatically after the run")
+        nlm.unlink()
+        core.open_in_file_manager = lambda _p: None          # don't open Explorer during tests
+        self.app._make_notebooklm(folder=self.out)            # the button, with the folder already chosen
+        t0 = time.time()
+        while not self.infos and time.time() - t0 < 20:
+            self.pump(0.1)
+        self.assertTrue(nlm.is_file(), "made again by the button")
+        self.assertIn("1 NotebookLM file", self.infos[-1])
+        self.assertIn("Demo Channel_NotebookLM.txt", self.app.log.get("1.0", "end"))
 
     def test_cancel(self):
         self.good_form()

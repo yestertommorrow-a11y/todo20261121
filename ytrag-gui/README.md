@@ -15,7 +15,8 @@ Both save the output to a folder **you choose on your own drive** and share the 
 | `ytrag_web.py` + `ytrag_web.html` | Browser app. The `.py` is a small helper that runs ytrag on this computer and writes the files; the `.html` is the page. |
 | `ytrag_core.py` | Shared logic: validation, ytrag command, progress, English labels, report. |
 | `fake_ytrag.py` | Offline stand-in for ytrag, used by **Simulation mode** and the tests. |
-| `*.bat` | Windows double-click launchers: install/update ytrag, start the desktop app, start the browser app. |
+| `make_notebooklm.py` | Combines an output folder into one file for NotebookLM (also built into both apps). |
+| `*.bat` | Windows double-click launchers: install/update ytrag, start the desktop app, start the browser app, make a NotebookLM file. |
 | `tests/` | Automated tests that simulate a user typing and clicking. |
 
 Keep all of these files in the same folder.
@@ -92,6 +93,27 @@ New options:
 - Back up previous volumes.
 - Simulation mode.
 - Check ytrag (shows the version and help).
+
+## One file for NotebookLM
+
+NotebookLM (Gemini Notebook) takes sources of up to **500,000 words** and **200 MB** each
+([Google's FAQ](https://support.google.com/notebooklm/answer/16269187)). After every run, both apps
+write `ytrag-<Channel>\notebooklm\<Channel>_NotebookLM.txt` (option **Make a NotebookLM file after
+each run**, on by default):
+
+- every transcript once (from `clean-transcripts`), in date order, with a contents list at the top and
+  a heading per video, so NotebookLM can cite the right one
+- English labels, if that option is on
+- a single file whenever the channel fits. A bigger channel gets the fewest files that fit, named
+  `_part01of03` and so on, split between videos, never inside one.
+- at most 480,000 words per file by default, a little under the limit because NotebookLM may count
+  words slightly differently. Change it under **Words per NotebookLM file**, up to 500,000.
+
+For folders you already have, without downloading again, use any of these:
+- **Make NotebookLM file…** in either app
+- drag a `ytrag-<Channel>` folder (or the folder that holds several) onto
+  **`Make-NotebookLM-file.bat`**, or double-click it and choose the folder
+- run `py make_notebooklm.py "<folder>"` in a terminal
 
 ## Updating a channel
 

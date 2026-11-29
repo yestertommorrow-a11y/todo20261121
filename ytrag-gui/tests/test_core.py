@@ -440,5 +440,130 @@ class TestMergeUpdates(FullRunBase):
         self.assertEqual(before, after)
 
 
+
+def make_library(folder, n, words_each, channel="Big Channel"):
+    """A ytrag project with n clean transcripts of about words_each words."""
+    proj = Path(folder) / f"ytrag-{channel}"
+    (proj / "clean-transcripts").mkdir(parents=True)
+    (proj / "manifest.json").write_text(json.dumps({"channel": channel}), encoding="utf-8")
+    for i in range(n):
+        date = f"2025{(i % 12) + 1:02d}{(i % 28) + 1:02d}"
+        base = f"{date}_Video {i:04d}"
+        paras = [" ".join(f"w{i}_{p}_{k}" for k in range(50)) for p in range(max(1, words_each // 50))]
+        (proj / "clean-transcripts" / f"{base}.md").write_text(
+            f"## {date[:4]}-{date[4:6]}-{date[6:]} · Video {i:04d}\n**Idioma:** EN\n**Canal:** {channel}\n"
+            f"**Fecha:** {date[:4]}-{date[4:6]}-{date[6:]}\n**Video:** Video {i:04d}\n"
+            f"**Archivo fuente:** {base}.en.vtt\n---\n\n" + "\n\n".join(f"[Fuente: x]\n{p}" for p in paras),
+            encoding="utf-8")
+    return proj
+
+
+class TestNotebookLM(FullRunBase):
+    def read_parts(self, res):
+        return [Path(f["path"]).read_text(encoding="utf-8") for f in res["files"]]
+
+    def test_run_makes_one_english_file(self):
+        _s, data, _ = self.run_session()
+        files = list((Path(self.out) / "ytrag-Demo Channel" / "notebooklm").glob("*.txt"))
+        self.assertEqual([f.name for f in files], ["Demo Channel_NotebookLM.txt"])
+        text = files[0].read_text(encoding="utf-8")
+        self.assertEqual(text.count("\n## "), 9, "each of the 9 transcripts exactly once")
+        self.assertIn("=== Demo Channel: YouTube transcript library ===", text)
+        self.assertNotIn("FIN DE TRANSCRIPCION", text)
+        self.assertNotIn("**Idioma:**", text)
+        dates = re.findall(r"^## (\d{4}-\d{2}-\d{2})", text, re.M)
+        self.assertEqual(dates, sorted(dates), "date order")
+        self.assertLess(len(text.split()), 480_000)
+        self.assertEqual(data["view"]["notebooklm"], ["Demo Channel_NotebookLM.txt"])
+        self.assertIn("NotebookLM file(s)   : 1", "\n".join(x[2] for x in data["log"]))
+
+    def test_update_refreshes_the_file(self):
+        self.run_session()
+        os.environ["YTRAG_FAKE_VIDEOS"] = "15"
+        self.run_session()
+        text = next((Path(self.out) / "ytrag-Demo Channel" / "notebooklm").glob("*.txt")).read_text(encoding="utf-8")
+        self.assertEqual(text.count("\n## "), 11, "9 earlier + 2 new")
+
+    def test_option_off(self):
+        self.run_session(notebooklm=False)
+        self.assertFalse((Path(self.out) / "ytrag-Demo Channel" / "notebooklm").exists())
+
+    def test_split_only_when_over_the_limit(self):
+        proj = make_library(self.out, 30, 400)                    # about 12,000+ words
+        one = core.make_notebooklm(proj, 480_000)
+        self.assertEqual(len(one["files"]), 1)
+        res = core.make_notebooklm(proj, 3000)
+        texts = self.read_parts(res)
+        self.assertGreater(len(texts), 1)
+        self.assertEqual(len(texts), len(res["files"]))
+        for f, t in zip(res["files"], texts):
+            self.assertLessEqual(len(t.split()), 3000, f["name"])
+            self.assertRegex(f["name"], r"^Big Channel_NotebookLM_part\d\dof\d\d\.txt$")
+        labels = [m for t in texts for m in re.findall(r"^## (.+)$", t, re.M)]
+        self.assertEqual(len(labels), 30, "every transcript once, none split")
+        self.assertEqual(labels, sorted(labels))
+        # fewest files: no two neighbouring parts could have been merged
+        words = [len(t.split()) for t in texts]
+        for a, b in zip(words, words[1:]):
+            self.assertGreater(a + b, 3000 - 200)
+        # fewer parts next time: old part files are removed
+        core.make_notebooklm(proj, 480_000)
+        self.assertEqual(len(list((proj / "notebooklm").glob("*.txt"))), 1)
+
+    def test_one_very_long_transcript(self):
+        proj = make_library(self.out, 1, 9000)
+        res = core.make_notebooklm(proj, 3000)
+        texts = self.read_parts(res)
+        self.assertGreater(len(texts), 2)
+        for t in texts:
+            self.assertLessEqual(len(t.split()), 3000)
+        body = " ".join(texts)
+        for p in range(9000 // 50):
+            self.assertIn(f"w0_{p}_0 ", body, "no paragraph lost")
+
+    def test_size_limit(self):
+        proj = make_library(self.out, 20, 400)
+        old = core.NLM_MAX_BYTES
+        try:
+            core.NLM_MAX_BYTES = 1024 * 1024 + 20_000     # 1 MB is kept as a safety margin
+            res = core.make_notebooklm(proj, 480_000)
+        finally:
+            core.NLM_MAX_BYTES = old
+        self.assertGreater(len(res["files"]), 1)
+        for f in res["files"]:
+            self.assertLessEqual(f["bytes"], 20_000)
+
+    def test_from_volumes_only(self):
+        self.run_session()
+        proj = Path(self.out) / "ytrag-Demo Channel"
+        shutil.rmtree(proj / "clean-transcripts")
+        res = core.make_notebooklm(proj)
+        self.assertEqual(res["transcripts"], 9)
+        self.assertEqual(self.read_parts(res)[0].count("\n## "), 9)
+
+    def test_find_projects(self):
+        a = make_library(self.out, 2, 100, "One")
+        b = make_library(self.out, 2, 100, "Two")
+        self.assertEqual(core.find_projects(self.out), [a, b])
+        self.assertEqual(core.find_projects(a), [a])
+        self.assertEqual(core.find_projects(Path(self.out) / "missing"), [])
+
+    def test_drag_and_drop_tool(self):
+        import make_notebooklm as tool
+        make_library(self.out, 3, 100, "One")
+        make_library(self.out, 3, 100, "Two")
+        self.assertEqual(tool.main([self.out, "--no-open"]), 0)
+        for ch in ("One", "Two"):
+            self.assertTrue((Path(self.out) / f"ytrag-{ch}" / "notebooklm" / f"{ch}_NotebookLM.txt").is_file())
+        self.assertEqual(tool.main([str(Path(self.out) / "empty-nothing"), "--no-open"]), 1)
+
+    def test_word_limit_setting(self):
+        for bad in ("999", "500001", "lots"):
+            _v, err = core.validate(form(outdir=self.out, nlm_words=bad))
+            self.assertIn("NotebookLM", err)
+        v, _ = core.validate(form(outdir=self.out, nlm_words="500000"))
+        self.assertEqual(v["nlm_words"], 500000)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -35,8 +35,8 @@ import ytrag_core as core  # noqa: E402
 
 HTML_PATH = core.HERE / "ytrag_web.html"
 TOKEN = secrets.token_urlsafe(24)
-STATE = {"session": None, "simulate_default": False, "port": 8765}
-STATE_LOCK = threading.Lock()
+STATE = {"session": None, "simulate_default": False, "port": 8765, "nlm_roots": []}
+STATE_LOCK = threading.RLock()  # re-entrant: helpers that take it may call each other
 
 PICK_FOLDER_SCRIPT = r"""
 import sys, tkinter as tk
@@ -232,12 +232,16 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(404, {"error": "Unknown API call"})
 
     def _download(self, q):
-        root = self._output_root().resolve()
+        """Only files inside the output folder, or a folder combined for NotebookLM, are served."""
         rel = (q.get("path") or [""])[0]
-        target = (root / rel).resolve()
-        if root not in target.parents or not target.is_file():
-            return self._send(404, {"error": "File not found in the output folder"})
-        return self._send_file(target, target.name)
+        output_root = self._output_root().resolve()      # takes STATE_LOCK itself: not inside it
+        with STATE_LOCK:
+            roots = [output_root] + [Path(r) for r in STATE["nlm_roots"]]
+        for root in roots:
+            target = (root / rel).resolve()
+            if root in target.parents and target.is_file():
+                return self._send_file(target, target.name)
+        return self._send(404, {"error": "File not found in the output folder"})
 
     def _zip(self):
         s = self._session()
@@ -256,6 +260,41 @@ class Handler(BaseHTTPRequestHandler):
                 os.remove(tmp)
             except OSError:
                 pass
+
+    def _notebooklm(self, body):
+        s = self._session()
+        if s and s.running:
+            return self._send(409, {"error": "Wait for the current run to finish first."})
+        folder = str(body.get("path") or "").strip().strip("\"'")
+        if not folder or not Path(os.path.expanduser(folder)).is_absolute():
+            return self._send(400, {"error": "Put the output folder (full path) in 'Save output to' first."})
+        folder = Path(os.path.expanduser(folder))
+        try:
+            max_words = int(str(body.get("nlm_words", "480000")).strip())
+        except ValueError:
+            max_words = 0
+        if not 1000 <= max_words <= core.NLM_MAX_WORDS:
+            return self._send(400, {"error": f"Words per NotebookLM file must be between 1000 and "
+                                             f"{core.NLM_MAX_WORDS:,}."})
+        projects = core.find_projects(folder)
+        if not projects:
+            return self._send(400, {"error": f"No ytrag output found in {folder}. Choose the output folder "
+                                             "(or a ytrag-<Channel> folder) in 'Save output to'."})
+        english = body.get("english_labels", True) not in (False, "false", "0")
+        root = folder.resolve()
+        with STATE_LOCK:
+            if str(root) not in STATE["nlm_roots"]:
+                STATE["nlm_roots"] = (STATE["nlm_roots"] + [str(root)])[-10:]
+        results, lines = [], []
+        for proj in projects:
+            res = core.make_notebooklm(proj, max_words, english)
+            lines += core.describe_notebooklm(res)
+            for f in res["files"]:
+                f["size"] = core.fmt_size(f["bytes"])
+                p = Path(f["path"]).resolve()
+                f["rel"] = str(p.relative_to(root)) if root in p.parents else ""
+            results.append(res)
+        return self._send(200, {"results": results, "lines": lines})
 
     # ---------------------------------------------------------------- POST
     def do_POST(self):
@@ -295,6 +334,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/validate":
             values, err = core.validate(body)
             return self._send(200, {"ok": not err, "error": err, "values": values})
+        if u.path == "/api/notebooklm":
+            return self._notebooklm(body)
         if u.path == "/api/save-settings":
             core.save_settings(body)
             return self._send(200, {"ok": True})

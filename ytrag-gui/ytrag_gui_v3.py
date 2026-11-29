@@ -128,6 +128,19 @@ class YtragGUI:
                 self.vars[key] = var
                 self.inputs.append(cb)
 
+        nlm = ttk.Frame(opts)
+        nlm.grid(row=7, column=0, columnspan=6, sticky="w", padx=4, pady=(0, 6))
+        self.vars["notebooklm"] = tk.BooleanVar()
+        cb = ttk.Checkbutton(nlm, text="Make a NotebookLM file after each run, at most",
+                             variable=self.vars["notebooklm"])
+        cb.pack(side="left", padx=4)
+        self.vars["nlm_words"] = tk.StringVar()
+        ne = ttk.Entry(nlm, textvariable=self.vars["nlm_words"], width=9)
+        ne.pack(side="left")
+        ttk.Label(nlm, text="words per file (NotebookLM's limit: 500,000; split only if over)",
+                  foreground="#666666").pack(side="left", padx=6)
+        self.inputs += [cb, ne]
+
         ttk.Label(opts, text="Save output to folder:").grid(row=6, column=0, sticky="w", padx=8, pady=(6, 6))
         self.vars["outdir"] = tk.StringVar()
         oe = ttk.Entry(opts, textvariable=self.vars["outdir"])
@@ -146,6 +159,9 @@ class YtragGUI:
         self.cancel_btn.pack(side="left", padx=4)
         ttk.Button(btns, text="Open Output Folder", command=self._open_folder).pack(side="left", padx=4)
         ttk.Button(btns, text="Save Log...", command=self._save_log).pack(side="left", padx=4)
+        self.nlm_btn = ttk.Button(btns, text="Make NotebookLM file...", command=self._make_notebooklm)
+        self.nlm_btn.pack(side="left", padx=4)
+        self.inputs.append(self.nlm_btn)
         self.check_btn = ttk.Button(btns, text="Check ytrag", command=self._check_ytrag)
         self.check_btn.pack(side="left", padx=4)
         self.inputs.append(self.check_btn)
@@ -473,6 +489,8 @@ class YtragGUI:
                     self._fill_files(payload)
                 elif kind == "check_done":
                     self.check_btn.configure(state="normal")
+                elif kind == "nlm_done":
+                    self._notebooklm_done(payload)
         except queue.Empty:
             pass
         if self.session:
@@ -494,6 +512,61 @@ class YtragGUI:
             self._poll_id = None
 
     # ================================================================ check ytrag
+    # ================================================================ NotebookLM file
+    def _make_notebooklm(self, folder=None):
+        """Combine an existing output folder into NotebookLM-sized file(s)."""
+        try:
+            max_words = int(self.vars["nlm_words"].get().strip())
+        except ValueError:
+            max_words = 0
+        if not 1000 <= max_words <= core.NLM_MAX_WORDS:
+            messagebox.showerror("Please check your settings",
+                                 f"Words per NotebookLM file must be between 1000 and {core.NLM_MAX_WORDS:,}.")
+            return
+        if folder is None:
+            start = self._current_outdir() or str(Path.home())
+            while start and not Path(start).is_dir() and Path(start).parent != Path(start):
+                start = str(Path(start).parent)
+            folder = filedialog.askdirectory(
+                initialdir=start, title="Choose a ytrag-<Channel> folder, or the folder that holds them")
+            if not folder:
+                return
+        projects = core.find_projects(folder)
+        if not projects:
+            messagebox.showinfo("No ytrag output here",
+                                "That folder has no ytrag output.\n\nChoose a ytrag-<Channel> folder, "
+                                "or the folder that contains them.")
+            return
+        self.nlm_btn.configure(state="disabled")
+        self.nb.select(0)
+        english = self.vars["english_labels"].get()
+
+        def worker():
+            results = []
+            for proj in projects:
+                try:
+                    results.append(core.make_notebooklm(proj, max_words, english))
+                except Exception as e:
+                    results.append({"error": f"{proj.name}: {type(e).__name__}: {e}"})
+            self.side_q.put(("nlm_done", results))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _notebooklm_done(self, results):
+        self.nlm_btn.configure(state="normal")
+        lines = []
+        for res in results:
+            lines += [res["error"]] if "error" in res else core.describe_notebooklm(res)
+        for ln in lines:
+            self._log(ln, "summary")
+        self.last_notebooklm = results
+        made = [r for r in results if r.get("files")]
+        if made:
+            try:
+                core.open_in_file_manager(made[0]["folder"])
+            except Exception:
+                pass
+        messagebox.showinfo("NotebookLM file", "\n".join(lines) or "Nothing was made.")
+
     def _check_ytrag(self):
         base = core.resolve_command(self.vars["simulate"].get())
         if not base:
